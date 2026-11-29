@@ -4,6 +4,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <deos/deos_can.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/uart.h>
+#include <deos/deos_frame.h>
 
 LOG_MODULE_REGISTER(diagnosis_control_node, LOG_LEVEL_DBG);
 
@@ -70,9 +73,16 @@ int main(void)
     LOG_INF("CAN-FD passive sniffer started on %s (listen-only, no ACK, no loopback)",
             can_dev->name);
 
+    const struct device *uart_bridge = DEVICE_DT_GET(DT_ALIAS(bridge_uart));
+    if (!device_is_ready(uart_bridge))
+    {
+        LOG_ERR("UART bridge device is not ready");
+        return -ENODEV;
+    }
+
     struct can_frame frame;
     deos_message_t msg;
-
+    uint8_t buf[70];
     while (1)
     {
         if (k_msgq_get(&can_rx_msgq, &frame, K_FOREVER) == 0)
@@ -82,19 +92,34 @@ int main(void)
             {
                 LOG_WRN("CAN RX queue overflow: dropped %ld frame(s)", (long)drops);
             }
-
+            
             if (deos_can_decode_frame(&frame, &msg) == 0)
             {
+                int msg_len = deos_frame_encode(&msg, buf, 70);
+
                 LOG_INF("DEOS RX | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X seq=%u len=%u",
                         msg.source, msg.destination, msg.message_class,
                         msg.service, msg.command, msg.sequence, msg.payload_len);
+
+                for (int i = 0; i < msg_len; i++)
+                {
+                     uart_poll_out(uart_bridge, buf[i]);
+                }
+
+                if (msg_len < 0) 
+                {
+                     LOG_WRN("Encode failed: %d", msg_len);
+                }
             }
+            
             else
             {
                 LOG_DBG("Raw CAN RX | id=0x%08X flags=0x%02X dlc=%u",
                         frame.id, frame.flags, frame.dlc);
             }
         }
+
+
     }
 
     return 0;

@@ -269,7 +269,7 @@ Uses node-specific handlers and `deos_send_from_node` to represent each hosted B
 mode: passive CAN-FD listen-only (no ACK, no loopback)
 transport: direct Zephyr CAN API + deos_can_codec (no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
-bridge_uart: usart6 (alias bridge-uart)
+:bridge_uart usart6 (alias bridge-uart)
 ```
 
 Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD | CAN_MODE_LISTENONLY`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, and logs them.
