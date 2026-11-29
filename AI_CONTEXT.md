@@ -5,10 +5,10 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
-  docs: 1c055d51d896203906c6e77dfd794324eefba348
+  firmware: 560c6a5fab270e248093dca6f962d71ceca351b9
+  docs: 30ddf58148581012f85a1603b312a2e3dc6daa31
   deos_core: c0051b7548b03c09d4e4716730ed0451c8975266
-  deos_protocol: 70d846f0320d189f8a35242490a2ca1f841c6446
+  deos_protocol: 0ebda917b53cdc66db46a13f6ced496421ad2d61
   deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
 confidence_rule: source-code-overrides-this-file
 ```
@@ -50,6 +50,7 @@ apps/                       independently built Zephyr applications
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
   steering/                 skeleton/incomplete application
   brake/                    placeholder directory; no buildable application at snapshot
+  diagnosis_control_node/   passive CAN-FD listen-only diagnostic sniffer/bridge node
   dummy_can/                CAN diagnostic/test node
   dummy_uart/               UART/frame test application
   lora_transmitter/         standalone LoRa transport test application
@@ -261,6 +262,17 @@ language: C++17
 ```
 
 Uses node-specific handlers and `deos_send_from_node` to represent each hosted BMS. Preserve independent requester/state tracking per BMS.
+
+### diagnosis_control_node
+
+```yaml
+mode: passive CAN-FD listen-only (no ACK, no loopback)
+transport: direct Zephyr CAN API + deos_can_codec (no deos_core runtime)
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
+bridge_uart: usart6 (alias bridge-uart)
+```
+
+Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD | CAN_MODE_LISTENONLY`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, and logs them.
 
 ### incomplete_or_test_apps
 
