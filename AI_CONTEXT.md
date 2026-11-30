@@ -6,9 +6,9 @@ purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
   firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
-  docs: 1c055d51d896203906c6e77dfd794324eefba348
+  docs: 2dcd72a551df7e4100d0679dce825eaf90eecf78
   deos_core: c0051b7548b03c09d4e4716730ed0451c8975266
-  deos_protocol: 70d846f0320d189f8a35242490a2ca1f841c6446
+  deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
   deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
 confidence_rule: source-code-overrides-this-file
 ```
@@ -71,17 +71,17 @@ Applications currently compile library `.c` files explicitly in their `CMakeList
 
 Canonical lookup paths:
 
-- IDs/enums/version/timing: `lib/deos_core/include/deos/deos_icd.h`
-- message and payload structs: `lib/deos_core/include/deos/deos_types.h`
+- IDs/enums/version/timing: `lib/deos_protocol/include/deos/deos_icd.h`
+- message and payload structs: `lib/deos_protocol/include/deos/deos_types.h`
 - public runtime API: `lib/deos_core/include/deos/deos.h`
-- universal frame: `lib/deos_core/include/deos/deos_frame.h`
+- universal frame: `lib/deos_protocol/include/deos/deos_frame.h`
 - fault IDs/API: `lib/deos_core/include/deos/deos_fault.h`
 - CAN API: `lib/deos_transport_can/include/deos/deos_can.h`
 
 Stable snapshot facts:
 
 ```yaml
-protocol_version: 0x11
+protocol_version: 0x12
 max_payload_bytes: 60
 universal_frame:
   header_bytes: 9
