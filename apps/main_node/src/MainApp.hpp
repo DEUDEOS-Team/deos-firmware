@@ -5,6 +5,7 @@
 #include "io/LedController.hpp"
 #include "io/SafetyManager.hpp"
 #include "network/NetworkMonitor.hpp"
+#include "calibration/CalibrationManager.hpp"
 
 class MainApp {
 public:
@@ -19,6 +20,7 @@ public:
     NetworkMonitor network_monitor;
     LedController led_controller;
     SafetyManager safety_manager;
+    CalibrationManager calibration_manager;
 
 private:
     MainApp() = default;
