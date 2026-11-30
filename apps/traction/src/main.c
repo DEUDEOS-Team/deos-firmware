@@ -17,6 +17,7 @@
 #include <deos/deos_can.h>
 #include <deos/deos_cal.h>
 #include <deos/deos_fault.h>
+#include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -28,8 +29,7 @@ static const struct gpio_dt_spec led_green  = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led0)
 static const struct gpio_dt_spec led_yellow = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led1), gpios, {0}); // LD2 (Yellow)
 static const struct gpio_dt_spec led_red    = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led2), gpios, {0}); // LD3 (Red)
 
-/* Internal Traction State */
-static deos_state_t g_current_state = DEOS_STATE_STANDBY;
+/* Internal Traction State (state machine owned by deos_state) */
 static uint16_t     g_target_speed = 0;       /* 0.01 m/s */
 static int16_t      g_target_accel = 0;       /* 0.01 m/s^2 */
 static uint8_t      g_current_gear = DEOS_GEAR_NEUTRAL;
@@ -199,61 +199,32 @@ static int handle_heartbeat(const deos_message_t *msg, void *user_data)
 }
 
 /**
- * @brief Handles SET_STATE command from Main Controller / Router.
+ * @brief State change side-effect callback invoked by deos_state.
  */
-static int handle_set_state(const deos_message_t *msg, void *user_data)
+static void traction_state_change_cb(deos_state_t old_state,
+                                     deos_state_t new_state,
+                                     deos_node_id_t requester,
+                                     bool from_global_broadcast,
+                                     void *ctx)
 {
-    ARG_UNUSED(user_data);
+    ARG_UNUSED(from_global_broadcast);
+    ARG_UNUSED(ctx);
     g_rx_count++;
 
-    if (msg->payload_len < 1) {
-        LOG_WRN("SET_STATE rejected: empty payload from 0x%02X", msg->source);
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
-        return DEOS_RESULT_INVALID_PARAMETER;
-    }
-
-    deos_state_t new_state = (deos_state_t)msg->payload[0];
     LOG_INF("================================================================");
-    LOG_INF(">>> [RX SET_STATE] Command from Node 0x%02X: %s -> %s",
-            msg->source, state_to_str(g_current_state), state_to_str(new_state));
+    LOG_INF(">>> [STATE CHANGE] by Node 0x%02X: %s -> %s",
+            requester, state_to_str(old_state), state_to_str(new_state));
     LOG_INF("================================================================");
 
-    deos_state_t prev_state = g_current_state;
-    g_current_state = new_state;
-
-    if (prev_state == DEOS_STATE_CALIBRATING && new_state != DEOS_STATE_CALIBRATING) {
-        deos_cal_abort_all();
-    }
-
-    if (g_current_state == DEOS_STATE_SAFE ||
-        g_current_state == DEOS_STATE_FAULT ||
-        g_current_state == DEOS_STATE_CALIBRATING) {
+    if (new_state == DEOS_STATE_SAFE ||
+        new_state == DEOS_STATE_FAULT ||
+        new_state == DEOS_STATE_CALIBRATING ||
+        new_state == DEOS_STATE_STANDBY) {
         g_target_speed = 0;
         g_simulated_speed = 0;
         g_motor_current = 0;
-        LOG_WRN("Traction in %s: Output power cut off!", state_to_str(g_current_state));
+        LOG_WRN("Traction in %s: Output power cut off!", state_to_str(new_state));
     }
-
-    /* Acknowledge state change to sender */
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, &g_current_state, sizeof(g_current_state));
-    g_tx_count++;
-    return 0;
-}
-
-/**
- * @brief Handles GET_STATE request.
- */
-static int handle_get_state(const deos_message_t *msg, void *user_data)
-{
-    ARG_UNUSED(user_data);
-    g_rx_count++;
-
-    LOG_INF(">>> [RX GET_STATE] from Node 0x%02X -> Responding: %s",
-            msg->source, state_to_str(g_current_state));
-
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, &g_current_state, sizeof(g_current_state));
-    g_tx_count++;
-    return 0;
 }
 
 /**
@@ -264,8 +235,9 @@ static int handle_set_target_speed(const deos_message_t *msg, void *user_data)
     ARG_UNUSED(user_data);
     g_rx_count++;
 
-    if (g_current_state == DEOS_STATE_CALIBRATING) {
-        LOG_WRN("SET_TARGET_SPEED rejected: Traction is in CALIBRATING state");
+    deos_state_t cur_state = deos_state_get();
+    if (cur_state != DEOS_STATE_ACTIVE && cur_state != DEOS_STATE_READY) {
+        LOG_WRN("SET_TARGET_SPEED rejected: Traction is in %s", state_to_str(cur_state));
         deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
         return DEOS_RESULT_NOT_ALLOWED;
     }
@@ -426,12 +398,6 @@ static void raw_can_callback(const struct device *dev, struct can_frame *frame, 
 /*                    CALIBRATION ROUTINE TEMPLATE (NVS)                     */
 /* ========================================================================= */
 
-static deos_state_t traction_state_provider(void *ctx)
-{
-    ARG_UNUSED(ctx);
-    return g_current_state;
-}
-
 static int cal_throttle_zero_start(const struct deos_calibration_start_payload *req,
                                    uint16_t *out_fault_id, void *ctx)
 {
@@ -518,8 +484,6 @@ static void traction_calibration_init(void)
     if (st_rc != 0) {
         LOG_WRN("Traction NVS storage init returned %d", st_rc);
     }
-
-    deos_cal_set_state_provider(traction_state_provider, NULL);
 
     deos_cal_routine_ops_t ops = {
         .routine_id        = DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO,
@@ -617,15 +581,15 @@ int main(void)
     LOG_INF("Promiscuous CAN filters attached: ext_id=%d, std_id=%d", r_ext, r_std);
 
     /* 4. Register Message Handlers */
-    /* System Handlers */
+    /* System Handlers (GET_STATE / SET_STATE handled automatically by deos_state) */
+    deos_state_allow_source(DEOS_NODE_MAIN_STM32);
+    deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
+    deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
+
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_PONG, handle_pong, NULL);
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_HEARTBEAT, handle_heartbeat, NULL);
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM,
-                          DEOS_CMD_SYSTEM_SET_STATE, handle_set_state, NULL);
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_SYSTEM,
-                          DEOS_CMD_SYSTEM_GET_STATE, handle_get_state, NULL);
 
     /* Traction Functional Handlers */
     deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_TRACTION,
@@ -658,6 +622,9 @@ int main(void)
 
     LOG_INF("DEOS Traction node is fully RUNNING on CAN-FD bus.");
 
+    /* Transition INIT -> STANDBY once boot & NVS loading complete */
+    deos_state_set(DEOS_STATE_STANDBY);
+
     /* 6. Main Loop (Runs at 20 ms for smooth LED state transitions) */
     uint32_t ms_counter = 0;
 
@@ -669,11 +636,12 @@ int main(void)
         deos_cal_tick();
 
         /* Update LEDs based on current system state (identical to main_node LedController) */
-        leds_update(g_current_state, ms_counter);
+        deos_state_t cur_state = deos_state_get();
+        leds_update(cur_state, ms_counter);
 
         /* 100 ms tasks: simulation dynamics */
         if (ms_counter % 100 == 0) {
-            if ((g_current_state == DEOS_STATE_ACTIVE || g_current_state == DEOS_STATE_READY) &&
+            if ((cur_state == DEOS_STATE_ACTIVE || cur_state == DEOS_STATE_READY) &&
                 (g_current_gear == DEOS_GEAR_DRIVE || g_current_gear == DEOS_GEAR_REVERSE)) {
                 if (g_simulated_speed < g_target_speed) {
                     g_simulated_speed += 20; /* +0.2 m/s ramp */
