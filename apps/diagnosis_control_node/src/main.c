@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/can.h>
@@ -7,13 +8,17 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/uart.h>
 #include <deos/deos_frame.h>
+#include <zephyr/sys/crc.h>
 
 LOG_MODULE_REGISTER(diagnosis_control_node, LOG_LEVEL_DBG);
 
 #define CAN_RX_QUEUE_SIZE 32
+#define UART_MAGIC_1       0xAA
+#define UART_MAGIC_2       0x55
 
 K_MSGQ_DEFINE(can_rx_msgq, sizeof(struct can_frame), CAN_RX_QUEUE_SIZE, 4);
 static atomic_t rx_drop_count = ATOMIC_INIT(0);
+static const struct device *uart_bridge;
 
 /* ISR context: enqueue only, never log or decode here */
 static void can_rx_callback(const struct device *dev, struct can_frame *frame, void *user_data)
@@ -25,6 +30,18 @@ static void can_rx_callback(const struct device *dev, struct can_frame *frame, v
     {
         atomic_inc(&rx_drop_count);
     }
+}
+static int send_frame_uart(uint8_t flag, const uint8_t *payload, uint8_t len){
+    const uint8_t header[4] = { UART_MAGIC_1, UART_MAGIC_2, flag, len };
+    uint16_t crc = crc16_ccitt(0xFFFF, &flag, 1);
+    crc = crc16_ccitt(crc, &len, 1);
+    if (len > 0) crc = crc16_ccitt(crc, payload, len);
+    
+    for(int i = 0; i<4;i++) uart_poll_out(uart_bridge, header[i]);
+    for(int i = 0; i<len;i++) uart_poll_out(uart_bridge, payload[i]);
+    uart_poll_out(uart_bridge, crc & 0xFF);
+    uart_poll_out(uart_bridge, (crc >> 8) & 0xFF);
+    return 0;
 }
 
 int main(void)
@@ -72,14 +89,12 @@ int main(void)
 
     LOG_INF("CAN-FD passive sniffer started on %s (listen-only, no ACK, no loopback)",
             can_dev->name);
-
-    const struct device *uart_bridge = DEVICE_DT_GET(DT_ALIAS(bridge_uart));
+    uart_bridge = DEVICE_DT_GET(DT_ALIAS(bridge_uart));
     if (!device_is_ready(uart_bridge))
     {
         LOG_ERR("UART bridge device is not ready");
         return -ENODEV;
     }
-
     struct can_frame frame;
     deos_message_t msg;
     uint8_t buf[70];
@@ -94,17 +109,14 @@ int main(void)
             }
             
             if (deos_can_decode_frame(&frame, &msg) == 0)
-            {
+            {   
                 int msg_len = deos_frame_encode(&msg, buf, 70);
 
                 LOG_INF("DEOS RX | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X seq=%u len=%u",
                         msg.source, msg.destination, msg.message_class,
                         msg.service, msg.command, msg.sequence, msg.payload_len);
 
-                for (int i = 0; i < msg_len; i++)
-                {
-                     uart_poll_out(uart_bridge, buf[i]);
-                }
+                if(msg_len > 0) send_frame_uart(0x00,buf, msg_len);
 
                 if (msg_len < 0) 
                 {
