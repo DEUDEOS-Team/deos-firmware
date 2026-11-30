@@ -4,8 +4,11 @@
 #include "transport/uart_lora.hpp"
 #include <deos/deos_can.h>
 #include <deos/deos_cal.h>
+#include <deos/deos_fault.h>
+#include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include "io/ImuSensor.hpp"
+#include <errno.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(main_node_app, LOG_LEVEL_INF);
@@ -30,6 +33,7 @@ static const char* state_to_str(deos_state_t s) {
 
 extern "C" {
     int heartbeat_rx_callback(const deos_message_t *msg, void *user_data) {
+        ARG_UNUSED(user_data);
         MainApp& app = MainApp::getInstance();
         
         deos_state_t reported_state = DEOS_STATE_UNKNOWN;
@@ -38,54 +42,70 @@ extern "C" {
             reported_state = (deos_state_t)pl->current_state;
         }
         
-        app.network_monitor.update_heartbeat(msg->source, reported_state, app.get_state());
+        app.network_monitor.update_heartbeat(app, msg->source, reported_state);
         return 0;
     }
 
-    int set_state_rx_callback(const deos_message_t *msg, void *user_data) {
-        MainApp& app = MainApp::getInstance();
-        
-        /* Eğer bu mesaj Main STM32'nin kendi yayınladığı genel durum broadcast'i ise,
-         * döngü (loopback) oluşturup gereksiz yanıt basmamak için işlemiyoruz. */
-        if (msg->source == DEOS_NODE_MAIN_STM32) {
-            return 0;
+    static int main_state_validate_cb(deos_state_t current_state,
+                                      deos_state_t requested_state,
+                                      deos_node_id_t requester,
+                                      void *ctx) {
+        MainApp *app = static_cast<MainApp *>(ctx);
+        if (!app) {
+            return -EINVAL;
         }
 
-        if (msg->payload_len == 1) {
-            deos_state_t req_state = (deos_state_t)msg->payload[0];
-            LOG_INF("Received SET_STATE command from %s (0x%02X): requesting state %s", 
-                    deos_node_name(msg->source), msg->source, state_to_str(req_state));
-
-            if (req_state == DEOS_STATE_CALIBRATING) {
-                deos_state_t cur = app.get_state();
-                if ((cur != DEOS_STATE_STANDBY && cur != DEOS_STATE_CALIBRATING) ||
-                    app.safety_manager.is_estop_triggered()) {
-                    LOG_WRN("SET_STATE(CALIBRATING) rejected from %s (estop=%d)",
-                            state_to_str(cur), app.safety_manager.is_estop_triggered());
-                    deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
-                    return 0;
-                }
-            } else if (app.get_state() == DEOS_STATE_CALIBRATING) {
-                deos_cal_abort_all();
+        /* Operator-only lock: ROS_BRIDGE cannot arm STANDBY->READY or clear SAFE/FAULT */
+        if (requester == DEOS_NODE_ROS_BRIDGE) {
+            if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
+                ((current_state == DEOS_STATE_SAFE || current_state == DEOS_STATE_FAULT) &&
+                 requested_state == DEOS_STATE_STANDBY)) {
+                LOG_WRN("ROS_BRIDGE not permitted for %s -> %s (operator action required)",
+                        state_to_str(current_state), state_to_str(requested_state));
+                return -EACCES;
             }
-
-            app.set_state(req_state);
-            deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
-        } else {
-            LOG_WRN("Invalid SET_STATE payload length: %d", msg->payload_len);
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
         }
+
+        /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed */
+        if (app->safety_manager.is_estop_triggered() &&
+            requested_state != DEOS_STATE_SAFE &&
+            requested_state != DEOS_STATE_FAULT) {
+            LOG_WRN("Transition to %s rejected: physical E-STOP is active",
+                    state_to_str(requested_state));
+            return -EACCES;
+        }
+
         return 0;
     }
 
-    int get_state_rx_callback(const deos_message_t *msg, void *user_data) {
-        MainApp& app = MainApp::getInstance();
-        deos_state_t current = app.get_state();
-        LOG_INF("Received GET_STATE request from %s (0x%02X), replying with state %s", 
-                deos_node_name(msg->source), msg->source, state_to_str(current));
-        uint8_t state_byte = (uint8_t)current;
-        deos_send_response(msg, DEOS_RESULT_SUCCESS, &state_byte, sizeof(state_byte));
-        return 0;
+    static void main_state_change_cb(deos_state_t old_state,
+                                     deos_state_t new_state,
+                                     deos_node_id_t requester,
+                                     bool from_global_broadcast,
+                                     void *ctx) {
+        ARG_UNUSED(old_state);
+        ARG_UNUSED(requester);
+        MainApp *app = static_cast<MainApp *>(ctx);
+        if (!app) {
+            return;
+        }
+
+        /* Apply local safety effects before any transport operation */
+        app->led_controller.update(new_state, k_uptime_get_32());
+        LOG_INF("System State changed to: %s", state_to_str(new_state));
+
+        /* Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it) */
+        if (!from_global_broadcast) {
+            deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
+                                    ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
+            uint8_t state_byte = (uint8_t)new_state;
+            int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND,
+                                DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+                                &state_byte, sizeof(state_byte));
+            if (ret != 0) {
+                LOG_WRN("Failed to broadcast state %s: %d", state_to_str(new_state), ret);
+            }
+        }
     }
 
     int lighting_command_rx_callback(const deos_message_t *msg, void *user_data) {
@@ -174,12 +194,12 @@ int MainApp::init() {
     /* DEOS çekirdeğine Heartbeat paketlerini nereye düşüreceğini söylüyoruz */
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, heartbeat_rx_callback, NULL);
 
-    /* SET_STATE komutunu (Cmd: 0x02, Class: COMMAND) dinle */
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE, set_state_rx_callback, NULL);
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE, set_state_rx_callback, NULL);
-
-    /* GET_STATE isteğini (Cmd: 0x01, Class: REQUEST) dinle */
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_GET_STATE, get_state_rx_callback, NULL);
+    /* Merkezi durum makinesi: yetkili kaynaklar ve güvenlik kancaları */
+    deos_state_allow_source(DEOS_NODE_GROUND_CONTROL);
+    deos_state_allow_source(DEOS_NODE_TEXTUAL);
+    deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
+    deos_state_allow_source(DEOS_NODE_ROS_BRIDGE);
+    deos_state_set_callbacks(main_state_validate_cb, main_state_change_cb, this);
 
     /* LIGHTING (0x08) komut ve durum sorgularını dinle */
     deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_LIGHTING, DEOS_CMD_LIGHTING_TURN_ON, lighting_command_rx_callback, NULL);
@@ -201,27 +221,11 @@ int MainApp::init() {
 }
 
 deos_state_t MainApp::get_state() const {
-    return (deos_state_t)atomic_get(&current_state);
+    return deos_state_get();
 }
 
-void MainApp::set_state(deos_state_t new_state) {
-    atomic_val_t previous_state = atomic_set(&current_state, (atomic_val_t)new_state);
-    if ((deos_state_t)previous_state == new_state) return;
-
-    /* Apply local safety effects before any transport operation. The LED
-     * controller serializes GPIO access across the main and RX threads. */
-    led_controller.update(new_state, k_uptime_get_32());
-    LOG_INF("System State changed to: %s", state_to_str(new_state));
-
-    /* Durum değiştiğinde ağdaki tüm nodlara bildir (Broadcast) */
-    deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT) 
-                            ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
-
-    int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM,
-                        DEOS_CMD_SYSTEM_SET_STATE, &new_state, sizeof(new_state));
-    if (ret != 0) {
-        LOG_WRN("Failed to broadcast state %s: %d", state_to_str(new_state), ret);
-    }
+int MainApp::set_state(deos_state_t new_state) {
+    return deos_state_set(new_state);
 }
 
 void MainApp::run() {
@@ -232,23 +236,28 @@ void MainApp::run() {
     /* Kritik düğümlerin (BMS Main, BMS Aux, Traction, Brake, Steering) Heartbeat akışına abone ol */
     network_monitor.subscribe_heartbeats();
 
-    /* Sistemi hazır (STANDBY) moduna geçir */
-    set_state(DEOS_STATE_STANDBY);
+    bool last_estop_state = safety_manager.is_estop_triggered();
+    if (last_estop_state) {
+        LOG_ERR("!!! E-STOP ACTIVE AT BOOT -> SAFE !!!");
+        deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
+    } else {
+        /* Sistemi hazır bekleme (STANDBY) moduna geçir */
+        set_state(DEOS_STATE_STANDBY);
+    }
     
     uint32_t ms_counter = 0;
-    bool last_estop_state = safety_manager.is_estop_triggered();
 
     while (1) {
         bool estop_pressed = safety_manager.is_estop_triggered();
 
-        /* --- DONANIMSAL KESME / GÜVENLİK KONTROLÜ (EDGE DETECTION) --- */
+        /* --- DONANIMSAL KESME / GÜVENLİK KONTROLÜ (LATCHED SAFE) --- */
         if (estop_pressed && !last_estop_state) {
             LOG_ERR("!!! EMERGENCY STOP TRIGGERED !!!");
-            deos_cal_abort_all();
-            set_state(DEOS_STATE_SAFE);
+            deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
         } else if (!estop_pressed && last_estop_state) {
-            LOG_INF("E-STOP Released.");
-            set_state(DEOS_STATE_STANDBY);
+            deos_fault_set_inactive(DEOS_FAULT_ESTOP_TRIGGERED);
+            LOG_INF("E-STOP Released. Remaining in latched %s awaiting operator SET_STATE(STANDBY).",
+                    state_to_str(get_state()));
         }
         
         last_estop_state = estop_pressed;

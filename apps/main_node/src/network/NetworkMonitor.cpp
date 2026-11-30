@@ -11,11 +11,34 @@ NetworkMonitor::NetworkMonitor() {
     }
 }
 
-void NetworkMonitor::update_heartbeat(deos_node_id_t node_id, deos_state_t node_reported_state, deos_state_t expected_state) {
+void NetworkMonitor::update_heartbeat(MainApp& app, deos_node_id_t node_id, deos_state_t node_reported_state) {
     last_heartbeat[node_id] = k_uptime_get();
 
     /* Eğer noddan state bilgisi gelmediyse veya unknown ise kontrol etme */
     if (node_reported_state == DEOS_STATE_UNKNOWN) {
+        return;
+    }
+
+    deos_state_t expected_state = app.get_state();
+
+    /*
+     * Fail-Safe Escalation (Split-Brain Koruması):
+     * Kritik bir düğüm FAULT veya SAFE bildiriyorsa ve MAIN_STM32 ilk broadcast'i
+     * kaçırdıysa, o düğümü ACTIVE'e zorlamak yerine sistemi derhal acil duruma yükselt.
+     */
+    if (node_reported_state == DEOS_STATE_FAULT && expected_state != DEOS_STATE_FAULT) {
+        LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported FAULT while global state is 0x%02X -> FAULT",
+                node_id, expected_state);
+        app.set_state(DEOS_STATE_FAULT);
+        return;
+    }
+    if (node_reported_state == DEOS_STATE_SAFE &&
+        (expected_state == DEOS_STATE_ACTIVE ||
+         expected_state == DEOS_STATE_READY ||
+         expected_state == DEOS_STATE_CALIBRATING)) {
+        LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported SAFE while global state is 0x%02X -> SAFE",
+                node_id, expected_state);
+        app.set_state(DEOS_STATE_SAFE);
         return;
     }
 
@@ -28,8 +51,9 @@ void NetworkMonitor::update_heartbeat(deos_node_id_t node_id, deos_state_t node_
         deos_priority_t prio = (expected_state == DEOS_STATE_SAFE || expected_state == DEOS_STATE_FAULT) 
                                 ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CRITICAL_CONTROL;
 
+        uint8_t state_byte = (uint8_t)expected_state;
         deos_send(node_id, prio, DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM, 
-                  DEOS_CMD_SYSTEM_SET_STATE, &expected_state, sizeof(expected_state));
+                  DEOS_CMD_SYSTEM_SET_STATE, &state_byte, sizeof(state_byte));
     }
 }
 

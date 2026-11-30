@@ -15,7 +15,7 @@ public:
     void run();
 
     deos_state_t get_state() const;
-    void set_state(deos_state_t new_state);
+    int set_state(deos_state_t new_state);
     
     NetworkMonitor network_monitor;
     LedController led_controller;
@@ -25,8 +25,6 @@ public:
 private:
     MainApp() = default;
     ~MainApp() = default;
-
-    atomic_t current_state = ATOMIC_INIT(DEOS_STATE_INIT);
 
     // Non-copyable
     MainApp(const MainApp&) = delete;
