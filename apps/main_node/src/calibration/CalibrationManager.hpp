@@ -51,3 +51,4 @@ private:
     volatile uint8_t remote_cal_state_ = DEOS_CAL_STATE_IDLE;
     volatile uint16_t remote_fault_id_ = 0;
 };
+

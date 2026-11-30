@@ -266,3 +266,4 @@ void CalibrationManager::handle_abort() {
         app_->set_state(DEOS_STATE_STANDBY);
     }
 }
+
