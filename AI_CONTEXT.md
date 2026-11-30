@@ -7,7 +7,7 @@ repository: DEUDEOS-Team/deos-firmware
 snapshot:
   firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
   docs: 2dcd72a551df7e4100d0679dce825eaf90eecf78
-  deos_core: c0051b7548b03c09d4e4716730ed0451c8975266
+  deos_core: bdf603742f3d14c0dfc8c0cb90752d8ed3090cf6
   deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
   deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
 confidence_rule: source-code-overrides-this-file
@@ -76,6 +76,7 @@ Canonical lookup paths:
 - public runtime API: `lib/deos_core/include/deos/deos.h`
 - universal frame: `lib/deos_protocol/include/deos/deos_frame.h`
 - fault IDs/API: `lib/deos_core/include/deos/deos_fault.h`
+- calibration engine API: `lib/deos_core/include/deos/deos_cal.h`
 - CAN API: `lib/deos_transport_can/include/deos/deos_can.h`
 
 Stable snapshot facts:
