@@ -6,8 +6,8 @@ purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
   firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
-  docs: 2dcd72a551df7e4100d0679dce825eaf90eecf78
-  deos_core: ef5ee64d1faafc6807ba7f1e43f21152623283d8
+  docs: acf2749d33dfb60a79a62a783120e8f9780ac535
+  deos_core: dbb2f1e44723aff4dd4dba6aa4d4f910edc0bd73
   deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
   deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
 confidence_rule: source-code-overrides-this-file
@@ -77,6 +77,7 @@ Canonical lookup paths:
 - universal frame: `lib/deos_protocol/include/deos/deos_frame.h`
 - fault IDs/API: `lib/deos_core/include/deos/deos_fault.h`
 - calibration engine API: `lib/deos_core/include/deos/deos_cal.h`
+- centralized state machine API: `lib/deos_core/include/deos/deos_state.h`
 - optional NVS + CRC32 storage API: `lib/deos_core/include/deos/deos_storage.h`
 - CAN API: `lib/deos_transport_can/include/deos/deos_can.h`
 
@@ -230,12 +231,12 @@ router: true
 hosted_nodes: [IMU_0x13]
 transports: [CAN_FD, UART_LORA, ETH_TEXTUAL, ETH_ROS_BRIDGE]
 ethernet_ipv4: 192.168.1.10
-state_storage: Zephyr atomic_t
-state_authority: MainApp.set_state
+state_storage: deos_state (core atomic_t + 7x7 transition matrix + source allowlist)
+state_authority: MainApp via deos_state callbacks (Latched SAFE/FAULT, ROS_BRIDGE cannot arm STANDBY->READY)
 critical_watchdog_nodes: [BMS_MAIN, BMS_AUX, TRACTION, BRAKE, STEERING]
 ```
 
-Registered application handlers include heartbeat, `SET_STATE` as COMMAND and REQUEST, `GET_STATE` as REQUEST, and lighting commands/status request. Core handles some system behavior automatically; inspect dispatch before duplicating PING/PONG or subscription logic. `MainApp::set_state` applies local LED safety behavior before broadcasting so transport trouble cannot delay local SAFE indication. LED shared state is mutex-protected.
+Registered application handlers include heartbeat and lighting commands/status request (`GET_STATE` and `SET_STATE` are handled centrally by `deos_state`). Core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Releasing E-STOP clears active E-STOP fault state only; system remains in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `NetworkMonitor::update_heartbeat` escalates `MAIN_STM32` to `FAULT`/`SAFE` if any critical node reports `FAULT`/`SAFE` (split-brain guard). LED shared state is mutex-protected.
 
 The hosted IMU registers a SENSORS/IMU_DATA REQUEST handler (subtracting NVS-persisted static biases) and `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` via `deos_cal`. `CalibrationManager` orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with E-STOP abort protection; `MainApp::set_state` only permits `CALIBRATING` from `STANDBY` while E-STOP is inactive.
 
