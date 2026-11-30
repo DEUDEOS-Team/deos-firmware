@@ -59,6 +59,7 @@ lib/                        read-only submodules
   deos_core/                Zephyr runtime: dispatch, router, subscriptions, faults, node contexts
   deos_protocol/            portable C99 message/frame/codec/registry layer
   deos_transport_can/       Zephyr asynchronous CAN-FD transport and 29-bit CAN codec
+tools/can_diagnostics_web/  browser-based Web Serial CAN-FD diagnostic dashboard and sniffer
 tools/lora_test_suite/      GROUND_CONTROL-side Python protocol/test tools
 tools/lora_config/          Ebyte radio configuration only
 docs/                       separate documentation submodule
@@ -269,12 +270,13 @@ Uses node-specific handlers and `deos_send_from_node` to represent each hosted B
 
 ```yaml
 mode: passive CAN-FD listen-only (no ACK, no loopback)
-transport: direct Zephyr CAN API + deos_can_codec (no deos_core runtime)
+transport: direct Zephyr CAN API + deos_can_codec + CRC-16 framed bridge UART (no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
-:bridge_uart usart6 (alias bridge-uart)
+bridge_uart: usart6 (alias bridge-uart, 115200 8N1)
+web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard)
 ```
 
-Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD | CAN_MODE_LISTENONLY`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, and logs them.
+Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD | CAN_MODE_LISTENONLY`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16 framed Universal Frames (`0xAA 0x55 flag len payload crc16`) over `bridge-uart`.
 
 ### incomplete_or_test_apps
 

@@ -1,0 +1,290 @@
+/**
+ * Realistic DEOS CAN-FD Vehicle Bus Simulator.
+ *
+ * Generates real CRC-16 framed UART byte chunks matching
+ * apps/diagnosis_control_node/src/main.c so the web app can be tested
+ * end-to-end without hardware attached.
+ */
+
+import {
+  DEOS_PROTOCOL_VERSION,
+  encodeUniversalFrame,
+  wrapUartFrame,
+} from './deos_protocol.js';
+
+export class DeosBusSimulator {
+  constructor(onBytes) {
+    this.onBytes = onBytes;
+    this.timer = null;
+    this.tick = 0;
+    this.seq = 0;
+    this.startTime = Date.now();
+  }
+
+  start() {
+    if (this.timer) return;
+    this.startTime = Date.now();
+    this.tick = 0;
+    this.timer = setInterval(() => this.#step(), 120);
+  }
+
+  stop() {
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  get running() {
+    return this.timer !== null;
+  }
+
+  #nextSeq() {
+    this.seq = (this.seq + 1) & 0xFF;
+    return this.seq;
+  }
+
+  #emit(msg) {
+    const uf = encodeUniversalFrame({
+      version: DEOS_PROTOCOL_VERSION,
+      sequence: this.#nextSeq(),
+      ...msg,
+    });
+    const wire = wrapUartFrame(uf, 0x00, 'zephyr');
+    this.onBytes(wire);
+  }
+
+  #step() {
+    this.tick++;
+    const t = (Date.now() - this.startTime) * 0.001;
+
+    // 1. Traction Status (~every 240ms)
+    if (this.tick % 2 === 0) {
+      const speed = Math.max(0, 6.2 + Math.sin(t * 0.6) * 4.1);
+      const current = 18.5 + Math.sin(t * 0.6) * 14.0 + Math.random() * 1.2;
+      const invTemp = 41.2 + Math.sin(t * 0.1) * 1.8;
+      const motTemp = 54.6 + Math.sin(t * 0.08) * 2.5;
+
+      const buf = new ArrayBuffer(10);
+      const dv = new DataView(buf);
+      dv.setUint16(0, Math.round(speed * 100), true);
+      dv.setUint16(2, Math.round(Math.max(0, current) * 10), true);
+      dv.setInt16(4, Math.round(invTemp * 10), true);
+      dv.setInt16(6, Math.round(motTemp * 10), true);
+      dv.setUint8(8, 0x01); // DRIVE
+      dv.setUint8(9, 0x00); // OK
+
+      this.#emit({
+        priority: 3,
+        messageClass: 0x2, // STATUS
+        service: 0x01, // TRACTION
+        source: 0x10, // TRACTION
+        destination: 0x03, // MAIN_STM32
+        command: 0x02, // GET_STATUS
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 2. Steering Status (~every 240ms, offset)
+    if (this.tick % 2 === 1) {
+      const angle = Math.sin(t * 0.85) * 22.5;
+      const yaw = Math.cos(t * 0.85) * 14.2;
+      const current = 2.4 + Math.abs(Math.cos(t * 0.85)) * 6.5;
+      const temp = 37.8 + Math.sin(t * 0.05) * 0.9;
+
+      const buf = new ArrayBuffer(9);
+      const dv = new DataView(buf);
+      dv.setInt16(0, Math.round(angle * 100), true);
+      dv.setUint16(2, Math.round(current * 10), true);
+      dv.setInt16(4, Math.round(temp * 10), true);
+      dv.setInt16(6, Math.round(yaw * 100), true);
+      dv.setUint8(8, 1);
+
+      this.#emit({
+        priority: 2,
+        messageClass: 0x2,
+        service: 0x02, // STEERING
+        source: 0x11, // STEERING
+        destination: 0x03,
+        command: 0x02,
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 3. IMU Data (~every 360ms)
+    if (this.tick % 3 === 0) {
+      const buf = new ArrayBuffer(18);
+      const dv = new DataView(buf);
+      dv.setInt16(0, Math.round((Math.cos(t * 0.6) * 1.4) * 100), true);
+      dv.setInt16(2, Math.round((Math.sin(t * 0.85) * 0.9) * 100), true);
+      dv.setInt16(4, Math.round((9.81 + (Math.random() - 0.5) * 0.08) * 100), true);
+      dv.setInt16(6, Math.round(((Math.random() - 0.5) * 0.6) * 100), true);
+      dv.setInt16(8, Math.round(((Math.random() - 0.5) * 0.5) * 100), true);
+      dv.setInt16(10, Math.round((Math.cos(t * 0.85) * 14.2) * 100), true);
+      dv.setInt16(12, 23, true);
+      dv.setInt16(14, -14, true);
+      dv.setInt16(16, 42, true);
+
+      this.#emit({
+        priority: 3,
+        messageClass: 0x2,
+        service: 0x07, // SENSORS
+        source: 0x13, // IMU
+        destination: 0x03,
+        command: 0x01, // IMU_DATA
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 4. Brake Status (~every 480ms)
+    if (this.tick % 4 === 0) {
+      const braking = Math.sin(t * 0.6) < -0.3;
+      const pos = braking ? 12.4 + Math.random() * 2.5 : 0.4;
+      const force = braking ? Math.round(420 + Math.random() * 90) : 0;
+      const current = braking ? 9.4 : 0.3;
+      const decel = braking ? -2.4 : 0.0;
+
+      const buf = new ArrayBuffer(10);
+      const dv = new DataView(buf);
+      dv.setUint16(0, Math.round(pos * 100), true);
+      dv.setUint16(2, force, true);
+      dv.setUint16(4, Math.round(current * 10), true);
+      dv.setInt16(6, Math.round(decel * 100), true);
+      dv.setUint8(8, braking ? 1 : 0);
+      dv.setUint8(9, 0);
+
+      this.#emit({
+        priority: 1,
+        messageClass: 0x2,
+        service: 0x03, // BRAKE
+        source: 0x12, // BRAKE
+        destination: 0x03,
+        command: 0x02,
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 5. BMS Main Status (~every 600ms)
+    if (this.tick % 5 === 0) {
+      const soc = Math.max(15, 84.5 - t * 0.02);
+      const packV = 52.4 + (soc - 80) * 0.08 + (Math.random() - 0.5) * 0.06;
+      const packI = -(16.2 + Math.sin(t * 0.6) * 11.5);
+      const minCell = 3.695 + (Math.random() - 0.5) * 0.004;
+      const maxCell = 3.718 + (Math.random() - 0.5) * 0.004;
+
+      const buf = new ArrayBuffer(16);
+      const dv = new DataView(buf);
+      dv.setUint16(0, Math.round(packV * 100), true);
+      dv.setInt16(2, Math.round(packI * 10), true);
+      dv.setUint16(4, Math.round(soc * 100), true);
+      dv.setInt16(6, Math.round((31.4 + Math.sin(t * 0.1) * 0.6) * 10), true);
+      dv.setUint16(8, Math.round(minCell * 1000), true);
+      dv.setUint16(10, Math.round(maxCell * 1000), true);
+      dv.setUint16(12, 5180, true); // 51.80 V nominal
+      dv.setUint8(14, 14);
+      dv.setUint8(15, 4);
+
+      this.#emit({
+        priority: 3,
+        messageClass: 0x2,
+        service: 0x04, // BMS
+        source: 0x20, // BMS_MAIN
+        destination: 0x03,
+        command: 0x02, // STATUS
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 6. Lighting Status (~every 840ms)
+    if (this.tick % 7 === 0) {
+      const braking = Math.sin(t * 0.6) < -0.3;
+      const turningRight = Math.sin(t * 0.85) > 0.6;
+      const buf = new Uint8Array([
+        0x01, // HEADLIGHT ON
+        braking ? 0x01 : 0x00,
+        0x00,
+        turningRight ? 0x02 : 0x00, // BLINKING
+        0x00,
+        0x00,
+      ]);
+
+      this.#emit({
+        priority: 3,
+        messageClass: 0x2,
+        service: 0x08, // LIGHTING
+        source: 0x03, // MAIN_STM32
+        destination: 0xFE, // CAN_BROADCAST
+        command: 0x04, // STATUS
+        payload: buf,
+      });
+    }
+
+    // 7. Heartbeats (~every 960ms)
+    if (this.tick % 8 === 0) {
+      const nodes = [
+        [0x03, 0x03], // MAIN_STM32 -> ACTIVE
+        [0x10, 0x03], // TRACTION -> ACTIVE
+        [0x11, 0x03], // STEERING -> ACTIVE
+        [0x12, 0x03], // BRAKE -> ACTIVE
+        [0x30, 0x02], // BMS_GATEWAY -> READY
+      ];
+      const [src, state] = nodes[Math.floor(this.tick / 8) % nodes.length];
+      this.#emit({
+        priority: 5,
+        messageClass: 0x7, // NETWORK
+        service: 0x00, // SYSTEM
+        source: src,
+        destination: 0xFE, // CAN_BROADCAST
+        command: 0x07, // HEARTBEAT
+        payload: new Uint8Array([state]),
+      });
+    }
+
+    // 8. Calibration Status (~every 2.4s)
+    if (this.tick % 20 === 0) {
+      const buf = new ArrayBuffer(8);
+      const dv = new DataView(buf);
+      dv.setUint8(0, 0x04); // SAVED
+      dv.setUint8(1, 0x40); // IMU_STATIC_BIAS
+      dv.setUint8(2, 100);
+      dv.setUint8(3, 3);
+      dv.setUint16(4, 0x0000, true);
+      dv.setUint16(6, 0x0003, true);
+
+      this.#emit({
+        priority: 4,
+        messageClass: 0x2,
+        service: 0x05, // CALIBRATION
+        source: 0x03,
+        destination: 0x02,
+        command: 0x03, // CAL_GET_STATUS
+        payload: new Uint8Array(buf),
+      });
+    }
+
+    // 9. Occasional Diagnostic Fault Event (~every 6s)
+    if (this.tick % 50 === 12) {
+      const faults = [
+        { src: 0x20, id: 0x0406, sev: 0x02, state: 0x01 }, // BMS_CELL_IMBALANCE WARNING
+        { src: 0x10, id: 0x0043, sev: 0x03, state: 0x02 }, // CAN_RX_QUEUE_FULL ERROR LATCHED
+      ];
+      const f = faults[Math.floor(this.tick / 50) % faults.length];
+      const buf = new ArrayBuffer(10);
+      const dv = new DataView(buf);
+      dv.setUint16(0, f.id, true);
+      dv.setUint8(2, f.sev);
+      dv.setUint8(3, f.state);
+      dv.setUint16(4, Math.floor(this.tick / 50) + 1, true);
+      dv.setUint32(6, Math.round(t * 1000), true);
+
+      this.#emit({
+        priority: 0,
+        messageClass: 0x3, // EVENT
+        service: 0x06, // DIAGNOSTIC
+        source: f.src,
+        destination: 0x03,
+        command: 0x02, // GET_FAULTS
+        payload: new Uint8Array(buf),
+      });
+    }
+  }
+}

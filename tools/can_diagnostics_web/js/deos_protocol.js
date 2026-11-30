@@ -1,0 +1,893 @@
+/**
+ * DEOS Protocol v1.2 — Canonical Lookup Tables, CRC-16, UART Framing Parser,
+ * Universal Frame Decoder, and Packed Little-Endian Payload Decoders.
+ *
+ * Mirrors:
+ *   - lib/deos_protocol/include/deos/deos_icd.h
+ *   - lib/deos_protocol/include/deos/deos_types.h
+ *   - lib/deos_protocol/src/deos_frame.c
+ *   - apps/diagnosis_control_node/src/main.c
+ */
+
+export const UART_MAGIC_1 = 0xAA;
+export const UART_MAGIC_2 = 0x55;
+export const DEOS_UNIVERSAL_HEADER_SIZE = 9;
+export const DEOS_MAX_PAYLOAD_LEN = 60;
+export const DEOS_PROTOCOL_VERSION = 0x12;
+
+export const PRIORITIES = {
+  0: { name: 'EMERGENCY', short: 'EMERG', level: 'critical' },
+  1: { name: 'CRITICAL_CONTROL', short: 'CRIT', level: 'danger' },
+  2: { name: 'CONTROL', short: 'CTRL', level: 'warn' },
+  3: { name: 'STATUS', short: 'STAT', level: 'info' },
+  4: { name: 'CONFIG', short: 'CONF', level: 'accent' },
+  5: { name: 'NETWORK', short: 'NET', level: 'muted' },
+  6: { name: 'LOW', short: 'LOW', level: 'muted' },
+  7: { name: 'BACKGROUND', short: 'BG', level: 'muted' },
+};
+
+export const NODES = {
+  0x00: 'INVALID',
+  0x01: 'TEXTUAL',
+  0x02: 'GROUND_CONTROL',
+  0x03: 'MAIN_STM32',
+  0x04: 'ROS_BRIDGE',
+  0x10: 'TRACTION',
+  0x11: 'STEERING',
+  0x12: 'BRAKE',
+  0x13: 'IMU',
+  0x20: 'BMS_MAIN',
+  0x21: 'BMS_AUX',
+  0x30: 'BMS_GATEWAY',
+  0xF0: 'DIAG_TOOL',
+  0xFE: 'CAN_BROADCAST',
+  0xFF: 'GLOBAL_BROADCAST',
+};
+
+export const CLASSES = {
+  0x0: 'SAFETY',
+  0x1: 'COMMAND',
+  0x2: 'STATUS',
+  0x3: 'EVENT',
+  0x4: 'REQUEST',
+  0x5: 'RESPONSE',
+  0x6: 'CONFIG',
+  0x7: 'NETWORK',
+};
+
+export const SERVICES = {
+  0x00: 'SYSTEM',
+  0x01: 'TRACTION',
+  0x02: 'STEERING',
+  0x03: 'BRAKE',
+  0x04: 'BMS',
+  0x05: 'CALIBRATION',
+  0x06: 'DIAGNOSTIC',
+  0x07: 'SENSORS',
+  0x08: 'LIGHTING',
+};
+
+export const COMMANDS = {
+  0x00: {
+    0x01: 'GET_STATE',
+    0x02: 'SET_STATE',
+    0x03: 'GET_MODE',
+    0x04: 'SET_MODE',
+    0x05: 'RESET_NODE',
+    0x06: 'GET_NODE_INFO',
+    0x07: 'HEARTBEAT',
+    0x08: 'PING',
+    0x09: 'PONG',
+    0x0A: 'SUBSCRIBE',
+    0x0B: 'UNSUBSCRIBE',
+    0x0C: 'GET_SUBSCRIPTIONS',
+  },
+  0x01: {
+    0x01: 'SET_TARGET_SPEED',
+    0x02: 'GET_STATUS',
+    0x04: 'SET_GEAR',
+    0x05: 'SET_TORQUE_LIMIT',
+  },
+  0x02: {
+    0x01: 'SET_TARGET_ANGLE',
+    0x02: 'GET_STATUS',
+    0x04: 'SET_MODE',
+  },
+  0x03: {
+    0x01: 'SET_TARGET',
+    0x02: 'GET_STATUS',
+    0x04: 'SET_MODE',
+    0x05: 'SET_PARK',
+    0x06: 'SET_PREFILL',
+  },
+  0x04: {
+    0x01: 'GET_STATUS',
+    0x02: 'STATUS',
+    0x03: 'GET_CELL_VOLTAGES',
+    0x04: 'CELL_VOLTAGE',
+    0x05: 'GET_TEMPERATURES',
+    0x06: 'TEMPERATURE',
+    0x07: 'GET_BALANCING',
+    0x08: 'BALANCING',
+  },
+  0x05: {
+    0x01: 'CAL_START',
+    0x02: 'CAL_ABORT',
+    0x03: 'CAL_GET_STATUS',
+    0x04: 'CAL_SAVE_RESULT',
+    0x05: 'CAL_CLEAR_RESULT',
+  },
+  0x06: {
+    0x01: 'GET_HEALTH',
+    0x02: 'GET_FAULTS',
+    0x03: 'CLEAR_FAULTS',
+  },
+  0x07: {
+    0x01: 'IMU_DATA',
+  },
+  0x08: {
+    0x01: 'TURN_ON',
+    0x02: 'TURN_OFF',
+    0x03: 'GET_STATUS',
+    0x04: 'STATUS',
+  },
+};
+
+export const PARAM_COMMANDS = {
+  0xE0: 'GET_PARAMETER',
+  0xE1: 'SET_PARAMETER',
+  0xE2: 'SAVE_PARAMETERS',
+  0xE3: 'RESTORE_DEFAULTS',
+  0xE4: 'GET_PARAMETER_INFO',
+};
+
+export const STATES = {
+  0x00: 'INIT',
+  0x01: 'STANDBY',
+  0x02: 'READY',
+  0x03: 'ACTIVE',
+  0x04: 'CALIBRATING',
+  0x05: 'SAFE',
+  0x06: 'FAULT',
+  0xFF: 'UNKNOWN',
+};
+
+export const MODES = {
+  0x00: 'NORMAL',
+  0x01: 'MANUAL',
+  0x02: 'AUTONOMOUS',
+  0x03: 'SERVICE',
+  0x04: 'TEST',
+  0xFF: 'UNKNOWN',
+};
+
+export const GEARS = {
+  0x00: 'NEUTRAL',
+  0x01: 'DRIVE',
+  0x02: 'REVERSE',
+  0x03: 'PARK',
+};
+
+export const HW_TYPES = {
+  0x00: 'UNKNOWN',
+  0x01: 'STM32H5',
+  0x02: 'STM32F4',
+  0x03: 'LINUX_PC',
+  0x04: 'ESP32',
+};
+
+export const RESULT_CODES = {
+  0x00: 'SUCCESS',
+  0x01: 'UNSUPPORTED',
+  0x02: 'INVALID_PARAMETER',
+  0x03: 'OUT_OF_RANGE',
+  0x04: 'NOT_ALLOWED',
+  0x05: 'BUSY',
+  0x06: 'NOT_READY',
+  0x07: 'INTERNAL_ERROR',
+};
+
+export const LIGHT_IDS = {
+  0x01: 'HEADLIGHT',
+  0x02: 'BRAKE',
+  0x03: 'TURN_LEFT',
+  0x04: 'TURN_RIGHT',
+  0xFF: 'ALL',
+};
+
+export const LIGHT_STATES = {
+  0x00: 'OFF',
+  0x01: 'ON',
+  0x02: 'BLINKING',
+  0x03: 'FAULT',
+};
+
+export const CAL_ROUTINES = {
+  0x00: 'ALL_AUTO',
+  0x10: 'TRACTION_THROTTLE_ZERO',
+  0x11: 'TRACTION_WHEEL_CIRCUM',
+  0x20: 'STEERING_ZERO_CENTER',
+  0x21: 'STEERING_ENDSTOPS',
+  0x30: 'BRAKE_TARE',
+  0x31: 'BRAKE_KISS_POINT',
+  0x32: 'BRAKE_FULL',
+  0x40: 'IMU_STATIC_BIAS',
+  0x41: 'IMU_MAG_HARD_IRON',
+};
+
+export const CAL_STATES = {
+  0x00: 'IDLE',
+  0x01: 'IN_PROGRESS',
+  0x02: 'WAITING_OPERATOR',
+  0x03: 'COMPLETED_UNSAVED',
+  0x04: 'SAVED',
+  0x05: 'ABORTED',
+  0x06: 'FAILED',
+};
+
+export const FAULT_SEVERITIES = {
+  0x01: 'INFO',
+  0x02: 'WARNING',
+  0x03: 'ERROR',
+  0x04: 'CRITICAL',
+};
+
+export const FAULT_STATES = {
+  0x00: 'INACTIVE',
+  0x01: 'ACTIVE',
+  0x02: 'LATCHED',
+};
+
+export const FAULT_IDS = {
+  0x0000: 'END_OF_LIST',
+  0x0001: 'INTERNAL_SOFTWARE_ERROR',
+  0x0002: 'WATCHDOG_RESET',
+  0x0003: 'INVALID_CONFIGURATION',
+  0x0004: 'COMMUNICATION_TIMEOUT',
+  0x0005: 'LOCAL_STORAGE_ERROR',
+  0x0006: 'ESTOP_TRIGGERED',
+  0x0007: 'MEMORY_ALLOCATION_FAILED',
+  0x0010: 'SUB_TABLE_FULL',
+  0x0011: 'SUB_BROADCAST_REJECTED',
+  0x0012: 'SUB_MALFORMED_PAYLOAD',
+  0x0013: 'SUB_HANDLER_NOT_FOUND',
+  0x0014: 'SUB_DISPATCH_FAILED',
+  0x0020: 'ROUTER_NO_POLICY',
+  0x0021: 'ROUTER_UNMAPPED_ROUTE',
+  0x0022: 'ROUTER_TRP_UNAVAILABLE',
+  0x0023: 'ROUTER_LOOPBACK_DETECTED',
+  0x0024: 'ROUTER_QUEUE_FULL',
+  0x0030: 'PROTOCOL_VERSION_MISMATCH',
+  0x0031: 'FRAME_HEADER_TOO_SHORT',
+  0x0032: 'PAYLOAD_TOO_LARGE',
+  0x0033: 'FRAME_CRC_MISMATCH',
+  0x0034: 'FRAME_DECODE_FAILED',
+  0x0040: 'CAN_DEV_NOT_READY',
+  0x0041: 'CAN_MODE_NOT_SUPPORTED',
+  0x0042: 'CAN_FILTER_INSTALL_FAILED',
+  0x0043: 'CAN_RX_QUEUE_FULL',
+  0x0044: 'CAN_TX_QUEUE_FULL',
+  0x0045: 'CAN_TX_SEND_FAILED',
+  0x0046: 'CAN_FRAME_DECODE_ERR',
+  0x0047: 'CAN_BUS_OFF',
+  0x0060: 'LORA_DEV_NOT_READY',
+  0x0061: 'LORA_TX_QUEUE_FULL',
+  0x0062: 'LORA_RX_BUFFER_OVERFLOW',
+  0x0063: 'LORA_CRC_MISMATCH',
+  0x0064: 'LORA_FRAME_MALFORMED',
+  0x0065: 'LORA_ACK_TIMEOUT',
+  0x0080: 'ETH_LINK_DOWN',
+  0x0081: 'ETH_SOCKET_CREATE_FAILED',
+  0x0082: 'ETH_SOCKET_BIND_FAILED',
+  0x0083: 'ETH_TX_QUEUE_FULL',
+  0x0084: 'ETH_TX_SEND_FAILED',
+  0x0085: 'ETH_CLIENT_DISCONNECTED',
+  0x0086: 'ETH_FRAME_DECODE_ERR',
+  0x00A0: 'DISPATCH_TABLE_FULL',
+  0x00A1: 'DISPATCH_DUPLICATE_HANDLER',
+  0x00A2: 'DISPATCH_HANDLER_NOT_FOUND',
+  0x0400: 'BMS_PACK_OVERVOLTAGE',
+  0x0401: 'BMS_PACK_UNDERVOLTAGE',
+  0x0402: 'BMS_CHARGE_OVERCURRENT',
+  0x0403: 'BMS_DISCHARGE_OVERCURRENT',
+  0x0404: 'BMS_OVERTEMPERATURE',
+  0x0405: 'BMS_UNDERTEMPERATURE',
+  0x0406: 'BMS_CELL_IMBALANCE',
+  0x0407: 'BMS_INTERNAL_ERROR',
+  0x0408: 'BMS_INVALID_MEASUREMENT',
+  0x0500: 'GW_MAIN_COMM_LOST',
+  0x0501: 'GW_AUX_COMM_LOST',
+  0x0502: 'GW_CAN_BUS_OFF',
+  0x0503: 'GW_FD_BUS_OFF',
+  0x0504: 'GW_INVALID_FRAME',
+  0x0505: 'GW_PROTOCOL_ERROR',
+  0x0800: 'CAL_PRECONDITION_FAILED',
+  0x0801: 'CAL_TIMEOUT',
+  0x0802: 'CAL_SENSOR_NOISE',
+  0x0803: 'CAL_ENDSTOP_NOT_FOUND',
+  0x0804: 'CAL_OVERCURRENT',
+  0x0805: 'CAL_STORAGE_ERROR',
+  0x0806: 'CAL_DATA_CORRUPT',
+  0x0807: 'CAL_UNCALIBRATED',
+};
+
+export function hex(val, width = 2) {
+  return '0x' + (val >>> 0).toString(16).toUpperCase().padStart(width, '0');
+}
+
+export function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    if (i > 0) out += ' ';
+    out += bytes[i].toString(16).toUpperCase().padStart(2, '0');
+  }
+  return out;
+}
+
+export function nodeName(id) {
+  return NODES[id] ?? `NODE_${hex(id)}`;
+}
+
+export function serviceName(id) {
+  return SERVICES[id] ?? `SVC_${hex(id)}`;
+}
+
+export function className(id) {
+  return CLASSES[id] ?? `CLS_${hex(id, 1)}`;
+}
+
+export function priorityInfo(id) {
+  return PRIORITIES[id] ?? { name: `PRIO_${id}`, short: `P${id}`, level: 'muted' };
+}
+
+export function commandName(serviceId, cmdId) {
+  if (PARAM_COMMANDS[cmdId]) return PARAM_COMMANDS[cmdId];
+  return COMMANDS[serviceId]?.[cmdId] ?? `CMD_${hex(cmdId)}`;
+}
+
+export function faultName(faultId) {
+  return FAULT_IDS[faultId] ?? `FAULT_${hex(faultId, 4)}`;
+}
+
+export function stateName(stateId) {
+  return STATES[stateId] ?? `STATE_${hex(stateId)}`;
+}
+
+export function modeName(modeId) {
+  return MODES[modeId] ?? `MODE_${hex(modeId)}`;
+}
+
+/**
+ * CRC-16/CCITT-FALSE (poly 0x1021, MSB-first, no reflection).
+ * Matches Zephyr crc16_itu_t(0xFFFF, ...), uart_lora.cpp, and listener_only.py.
+ */
+export function crc16CcittFalse(seed, bytes) {
+  let crc = seed & 0xFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= (bytes[i] & 0xFF) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      if (crc & 0x8000) {
+        crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
+      } else {
+        crc = (crc << 1) & 0xFFFF;
+      }
+    }
+  }
+  return crc;
+}
+
+/**
+ * Zephyr crc16_ccitt(0xFFFF, ...) (reflected poly 0x8408 / ITU-T V.41 LSB-first).
+ * Matches apps/diagnosis_control_node/src/main.c and apps/dummy_uart/src/main.c.
+ */
+export function crc16ZephyrCcitt(seed, bytes) {
+  let crc = seed & 0xFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    const e = (crc ^ bytes[i]) & 0xFF;
+    const f = (e ^ (e << 4)) & 0xFF;
+    crc = ((crc >> 8) ^ (f << 8) ^ (f << 3) ^ (f >> 4)) & 0xFFFF;
+  }
+  return crc;
+}
+
+/**
+ * Encode a DEOS message object into a 9+N byte Universal Frame.
+ */
+export function encodeUniversalFrame(msg) {
+  const payload = msg.payload instanceof Uint8Array ? msg.payload : new Uint8Array(msg.payload || []);
+  const out = new Uint8Array(DEOS_UNIVERSAL_HEADER_SIZE + payload.length);
+  out[0] = msg.destination & 0xFF;
+  out[1] = msg.source & 0xFF;
+  out[2] = msg.priority & 0xFF;
+  out[3] = (msg.version ?? DEOS_PROTOCOL_VERSION) & 0xFF;
+  out[4] = msg.messageClass & 0xFF;
+  out[5] = msg.service & 0xFF;
+  out[6] = msg.command & 0xFF;
+  out[7] = msg.sequence & 0xFF;
+  out[8] = payload.length & 0xFF;
+  out.set(payload, 9);
+  return out;
+}
+
+/**
+ * Wrap a Universal Frame in the STM32 bridge UART framing envelope:
+ * [0xAA][0x55][flag][len][universal_frame...][crc_lo][crc_hi]
+ */
+export function wrapUartFrame(universalBytes, flag = 0x00, crcVariant = 'zephyr') {
+  const len = universalBytes.length & 0xFF;
+  const crcFn = crcVariant === 'ccitt-false' ? crc16CcittFalse : crc16ZephyrCcitt;
+  let crc = crcFn(0xFFFF, [flag]);
+  crc = crcFn(crc, [len]);
+  if (len > 0) crc = crcFn(crc, universalBytes);
+
+  const wire = new Uint8Array(4 + len + 2);
+  wire[0] = UART_MAGIC_1;
+  wire[1] = UART_MAGIC_2;
+  wire[2] = flag & 0xFF;
+  wire[3] = len;
+  wire.set(universalBytes, 4);
+  wire[4 + len] = crc & 0xFF;
+  wire[4 + len + 1] = (crc >> 8) & 0xFF;
+  return wire;
+}
+
+/**
+ * Decode a 9+N byte Universal DEOS Frame.
+ */
+export function decodeUniversalFrame(bytes) {
+  if (bytes.length < DEOS_UNIVERSAL_HEADER_SIZE) {
+    return { error: `Frame too short (${bytes.length}B < 9B)` };
+  }
+  const payloadLen = bytes[8];
+  if (payloadLen > DEOS_MAX_PAYLOAD_LEN) {
+    return { error: `Payload exceeds max (${payloadLen}B > ${DEOS_MAX_PAYLOAD_LEN}B)` };
+  }
+  if (DEOS_UNIVERSAL_HEADER_SIZE + payloadLen !== bytes.length) {
+    return { error: `Length mismatch (header=${payloadLen}B, actual=${bytes.length - 9}B)` };
+  }
+
+  const payload = bytes.slice(9, 9 + payloadLen);
+  const msg = {
+    destination: bytes[0],
+    source: bytes[1],
+    priority: bytes[2],
+    version: bytes[3],
+    messageClass: bytes[4],
+    service: bytes[5],
+    command: bytes[6],
+    sequence: bytes[7],
+    payloadLen,
+    payload,
+  };
+  msg.decoded = decodePayload(msg);
+  return { msg };
+}
+
+/**
+ * Decode known packed little-endian DEOS payloads from deos_types.h.
+ */
+export function decodePayload(msg) {
+  const { service, command, messageClass, payload, payloadLen } = msg;
+  const dv = new DataView(payload.buffer, payload.byteOffset, payloadLen);
+
+  // SYSTEM (0x00)
+  if (service === 0x00) {
+    if (command === 0x07 && payloadLen >= 1) {
+      const state = dv.getUint8(0);
+      return {
+        kind: 'heartbeat',
+        summary: `State: ${stateName(state)}`,
+        fields: { current_state: stateName(state) },
+        rawValues: { state },
+      };
+    }
+    if ((command === 0x01 || command === 0x02) && payloadLen >= 1) {
+      if (messageClass === 0x5 && payloadLen >= 2) {
+        const res = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+        const st = stateName(dv.getUint8(1));
+        return { kind: 'state_resp', summary: `${res} -> ${st}`, fields: { result: res, state: st } };
+      }
+      const st = stateName(dv.getUint8(0));
+      return { kind: 'state', summary: `State: ${st}`, fields: { state: st }, rawValues: { state: dv.getUint8(0) } };
+    }
+    if ((command === 0x03 || command === 0x04) && payloadLen >= 1) {
+      const md = modeName(dv.getUint8(0));
+      return { kind: 'mode', summary: `Mode: ${md}`, fields: { mode: md } };
+    }
+    if (command === 0x06 && payloadLen >= 20) {
+      const result = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+      const nid = nodeName(dv.getUint8(1));
+      const hw = HW_TYPES[dv.getUint8(2)] ?? hex(dv.getUint8(2));
+      const proto = hex(dv.getUint8(3));
+      const fw = `${dv.getUint8(4)}.${dv.getUint8(5)}.${dv.getUint8(6)}`;
+      const git = dv.getUint32(8, true).toString(16).padStart(8, '0');
+      const svcMask = hex(dv.getUint32(12, true), 8);
+      const uptime = dv.getUint32(16, true);
+      return {
+        kind: 'node_info',
+        summary: `${nid} (${hw}) FW v${fw} up ${uptime}s`,
+        fields: { result, node: nid, hardware: hw, protocol: proto, firmware: `v${fw}`, git_hash: git, services_mask: svcMask, uptime: `${uptime} s` },
+      };
+    }
+    if (command === 0x08 || command === 0x09) {
+      return { kind: 'pingpong', summary: command === 0x08 ? 'Ping request' : 'Pong reply', fields: {} };
+    }
+  }
+
+  // TRACTION (0x01)
+  if (service === 0x01) {
+    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 10) {
+      const speed = dv.getUint16(0, true) * 0.01;
+      const current = dv.getUint16(2, true) * 0.1;
+      const invTemp = dv.getInt16(4, true) * 0.1;
+      const motTemp = dv.getInt16(6, true) * 0.1;
+      const gear = GEARS[dv.getUint8(8)] ?? hex(dv.getUint8(8));
+      const slip = dv.getUint8(9);
+      return {
+        kind: 'traction_status',
+        summary: `${speed.toFixed(2)} m/s | ${current.toFixed(1)} A | ${gear} | Mot ${motTemp.toFixed(1)}°C`,
+        fields: {
+          current_speed: `${speed.toFixed(2)} m/s`,
+          motor_current: `${current.toFixed(1)} A`,
+          inverter_temp: `${invTemp.toFixed(1)} °C`,
+          motor_temp: `${motTemp.toFixed(1)} °C`,
+          current_gear: gear,
+          wheel_slip_state: slip ? 'SLIP' : 'OK',
+        },
+        rawValues: { speed, current, invTemp, motTemp, gear, slip },
+      };
+    }
+    if (command === 0x01 && payloadLen >= 4) {
+      const speed = dv.getUint16(0, true) * 0.01;
+      const accel = dv.getInt16(2, true) * 0.01;
+      return {
+        kind: 'traction_target',
+        summary: `Target ${speed.toFixed(2)} m/s, ${accel.toFixed(2)} m/s²`,
+        fields: { target_speed: `${speed.toFixed(2)} m/s`, target_accel: `${accel.toFixed(2)} m/s²` },
+      };
+    }
+    if (command === 0x04 && payloadLen >= 1) {
+      const gear = GEARS[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+      return { kind: 'traction_gear', summary: `Set Gear: ${gear}`, fields: { gear } };
+    }
+    if (command === 0x05 && payloadLen >= 2) {
+      const limit = dv.getUint16(0, true) * 0.01;
+      return { kind: 'traction_torque', summary: `Torque Limit: ${limit.toFixed(2)} %`, fields: { torque_limit: `${limit.toFixed(2)} %` } };
+    }
+  }
+
+  // STEERING (0x02)
+  if (service === 0x02) {
+    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 9) {
+      const angle = dv.getInt16(0, true) * 0.01;
+      const current = dv.getUint16(2, true) * 0.1;
+      const temp = dv.getInt16(4, true) * 0.1;
+      const yaw = dv.getInt16(6, true) * 0.01;
+      const tracking = dv.getUint8(8) !== 0;
+      return {
+        kind: 'steering_status',
+        summary: `${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° | ${current.toFixed(1)} A | Yaw ${yaw.toFixed(2)}°/s`,
+        fields: {
+          current_angle: `${angle.toFixed(2)} deg`,
+          motor_current: `${current.toFixed(1)} A`,
+          motor_temp: `${temp.toFixed(1)} °C`,
+          chassis_yaw_rate: `${yaw.toFixed(2)} deg/s`,
+          is_tracking_target: tracking ? 'YES' : 'NO',
+        },
+        rawValues: { angle, current, temp, yaw, tracking },
+      };
+    }
+    if (command === 0x01 && payloadLen >= 4) {
+      const angle = dv.getInt16(0, true) * 0.01;
+      const vel = dv.getUint16(2, true) * 0.01;
+      return {
+        kind: 'steering_target',
+        summary: `Target ${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° @ ${vel.toFixed(1)}°/s`,
+        fields: { target_angle: `${angle.toFixed(2)} deg`, target_angular_velocity: `${vel.toFixed(2)} deg/s` },
+      };
+    }
+  }
+
+  // BRAKE (0x03)
+  if (service === 0x03) {
+    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 10) {
+      const pos = dv.getUint16(0, true) * 0.01;
+      const force = dv.getUint16(2, true);
+      const current = dv.getUint16(4, true) * 0.1;
+      const decel = dv.getInt16(6, true) * 0.01;
+      const active = dv.getUint8(8) !== 0;
+      const park = dv.getUint8(9) !== 0;
+      return {
+        kind: 'brake_status',
+        summary: `${pos.toFixed(2)} mm | ${force} N | ${park ? 'PARK' : active ? 'ACTIVE' : 'IDLE'}`,
+        fields: {
+          current_position: `${pos.toFixed(2)} mm`,
+          actuator_force: `${force} N`,
+          motor_current: `${current.toFixed(1)} A`,
+          longitudinal_accel: `${decel.toFixed(2)} m/s²`,
+          brake_system_active: active ? 'YES' : 'NO',
+          park_brake_state: park ? 'ENGAGED' : 'RELEASED',
+        },
+        rawValues: { pos, force, current, decel, active, park },
+      };
+    }
+    if (command === 0x01 && payloadLen >= 4) {
+      const demand = dv.getUint16(0, true) * 0.01;
+      const decel = dv.getInt16(2, true) * 0.01;
+      return {
+        kind: 'brake_target',
+        summary: `Demand ${demand.toFixed(1)}% | Decel ${decel.toFixed(2)} m/s²`,
+        fields: { target_brake_demand: `${demand.toFixed(2)} %`, target_deceleration: `${decel.toFixed(2)} m/s²` },
+      };
+    }
+  }
+
+  // BMS (0x04)
+  if (service === 0x04) {
+    if (command === 0x02 && payloadLen >= 16) {
+      const packV = dv.getUint16(0, true) * 0.01;
+      const packI = dv.getInt16(2, true) * 0.1;
+      const soc = dv.getUint16(4, true) * 0.01;
+      const temp = dv.getInt16(6, true) * 0.1;
+      const minCell = dv.getUint16(8, true) * 0.001;
+      const maxCell = dv.getUint16(10, true) * 0.001;
+      const nomV = dv.getUint16(12, true) * 0.01;
+      const cells = dv.getUint8(14);
+      const tempSensors = dv.getUint8(15);
+      const deltaMv = Math.round((maxCell - minCell) * 1000);
+      return {
+        kind: 'bms_status',
+        summary: `${packV.toFixed(2)} V | ${packI.toFixed(1)} A | SoC ${soc.toFixed(1)}% | ${temp.toFixed(1)}°C (Δ${deltaMv}mV)`,
+        fields: {
+          pack_voltage: `${packV.toFixed(2)} V`,
+          pack_current: `${packI.toFixed(1)} A`,
+          state_of_charge: `${soc.toFixed(2)} %`,
+          bms_temperature: `${temp.toFixed(1)} °C`,
+          min_cell_voltage: `${minCell.toFixed(3)} V`,
+          max_cell_voltage: `${maxCell.toFixed(3)} V`,
+          cell_delta: `${deltaMv} mV`,
+          nominal_pack_voltage: `${nomV.toFixed(2)} V`,
+          cell_count: `${cells}`,
+          temp_sensor_count: `${tempSensors}`,
+        },
+        rawValues: { packV, packI, soc, temp, minCell, maxCell, deltaMv, nomV, cells, tempSensors },
+      };
+    }
+    if (command === 0x04 && payloadLen >= 3) {
+      const idx = dv.getUint8(0);
+      const v = dv.getUint16(1, true) * 0.001;
+      return { kind: 'bms_cell', summary: `Cell #${idx}: ${v.toFixed(3)} V`, fields: { cell_index: `${idx}`, cell_voltage: `${v.toFixed(3)} V` } };
+    }
+    if (command === 0x06 && payloadLen >= 3) {
+      const idx = dv.getUint8(0);
+      const t = dv.getInt16(1, true) * 0.1;
+      return { kind: 'bms_temp', summary: `Temp #${idx}: ${t.toFixed(1)} °C`, fields: { sensor_index: `${idx}`, temperature: `${t.toFixed(1)} °C` } };
+    }
+  }
+
+  // CALIBRATION (0x05)
+  if (service === 0x05) {
+    if (command === 0x03 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 8) {
+      const calState = CAL_STATES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+      const routine = CAL_ROUTINES[dv.getUint8(1)] ?? hex(dv.getUint8(1));
+      const progress = dv.getUint8(2);
+      const stepId = dv.getUint8(3);
+      const lastFaultId = dv.getUint16(4, true);
+      const validMask = dv.getUint16(6, true);
+      return {
+        kind: 'cal_status',
+        summary: `${calState} | ${routine} (${progress}%)`,
+        fields: {
+          cal_state: calState,
+          active_routine: routine,
+          progress: `${progress} %`,
+          step_id: `${stepId}`,
+          last_fault: lastFaultId ? `${faultName(lastFaultId)} (${hex(lastFaultId, 4)})` : 'NONE',
+          valid_mask: hex(validMask, 4),
+        },
+        rawValues: { calState, routine, progress, stepId, lastFaultId, validMask },
+      };
+    }
+  }
+
+  // DIAGNOSTIC (0x06) — Fault payload (10 bytes packed)
+  if (service === 0x06 && command === 0x02 && payloadLen >= 10) {
+    const faultId = dv.getUint16(0, true);
+    const severityCode = dv.getUint8(2);
+    const stateCode = dv.getUint8(3);
+    const count = dv.getUint16(4, true);
+    const lastTimeMs = dv.getUint32(6, true);
+    const sev = FAULT_SEVERITIES[severityCode] ?? hex(severityCode);
+    const st = FAULT_STATES[stateCode] ?? hex(stateCode);
+    const name = faultName(faultId);
+    return {
+      kind: 'fault',
+      summary: `[${sev}] ${name} (${st}, ×${count})`,
+      fields: {
+        fault_id: `${name} (${hex(faultId, 4)})`,
+        severity: sev,
+        state: st,
+        occurrence_count: `${count}`,
+        last_occurrence_ms: `${lastTimeMs} ms`,
+      },
+      rawValues: { faultId, name, severityCode, severity: sev, stateCode, state: st, count, lastTimeMs },
+    };
+  }
+
+  // SENSORS (0x07) — IMU Data (18 bytes packed)
+  if (service === 0x07 && command === 0x01 && payloadLen >= 18) {
+    const ax = dv.getInt16(0, true) * 0.01;
+    const ay = dv.getInt16(2, true) * 0.01;
+    const az = dv.getInt16(4, true) * 0.01;
+    const gx = dv.getInt16(6, true) * 0.01;
+    const gy = dv.getInt16(8, true) * 0.01;
+    const gz = dv.getInt16(10, true) * 0.01;
+    const mx = dv.getInt16(12, true);
+    const my = dv.getInt16(14, true);
+    const mz = dv.getInt16(16, true);
+    return {
+      kind: 'imu_data',
+      summary: `A(${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)}) m/s² | G(${gx.toFixed(1)}, ${gy.toFixed(1)}, ${gz.toFixed(1)}) °/s`,
+      fields: {
+        accel_xyz: `${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)} m/s²`,
+        gyro_xyz: `${gx.toFixed(2)}, ${gy.toFixed(2)}, ${gz.toFixed(2)} deg/s`,
+        mag_xyz: `${mx}, ${my}, ${mz} uT`,
+      },
+      rawValues: { ax, ay, az, gx, gy, gz, mx, my, mz },
+    };
+  }
+
+  // LIGHTING (0x08)
+  if (service === 0x08) {
+    if (command === 0x04 && payloadLen >= 6) {
+      const head = LIGHT_STATES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+      const brake = LIGHT_STATES[dv.getUint8(1)] ?? hex(dv.getUint8(1));
+      const left = LIGHT_STATES[dv.getUint8(2)] ?? hex(dv.getUint8(2));
+      const right = LIGHT_STATES[dv.getUint8(3)] ?? hex(dv.getUint8(3));
+      const hazard = LIGHT_STATES[dv.getUint8(4)] ?? hex(dv.getUint8(4));
+      const faultFlags = dv.getUint8(5);
+      return {
+        kind: 'lighting_status',
+        summary: `Head:${head} Brake:${brake} L:${left} R:${right} Haz:${hazard}`,
+        fields: {
+          headlight: head,
+          brake_light: brake,
+          turn_left: left,
+          turn_right: right,
+          hazard,
+          fault_flags: hex(faultFlags),
+        },
+        rawValues: { head, brake, left, right, hazard, faultFlags },
+      };
+    }
+    if ((command === 0x01 || command === 0x02) && payloadLen >= 1) {
+      const light = LIGHT_IDS[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+      return {
+        kind: 'lighting_cmd',
+        summary: `${command === 0x01 ? 'Turn ON' : 'Turn OFF'} ${light}`,
+        fields: { light_id: light },
+      };
+    }
+  }
+
+  // Fallback raw hex summary
+  return {
+    kind: 'raw',
+    summary: payloadLen > 0 ? bytesToHex(payload) : '(empty payload)',
+    fields: {},
+  };
+}
+
+/**
+ * Byte-by-byte UART framing state machine matching:
+ *   apps/diagnosis_control_node/src/main.c
+ *   tools/lora_test_suite/listener_only.py
+ *
+ * Frame: [0xAA][0x55][flag][len][payload (len B)][crc_lo][crc_hi]
+ * Supports crcMode: 'auto' (accepts both Zephyr crc16_ccitt and CCITT-FALSE),
+ *                   'zephyr' (crc16_ccitt reflected), or 'ccitt-false' (crc16_itu_t).
+ */
+export class UartFrameParser {
+  constructor({ onFrame, onCrcError, crcMode = 'auto' }) {
+    this.onFrame = onFrame;
+    this.onCrcError = onCrcError;
+    this.crcMode = crcMode;
+    this.reset();
+  }
+
+  reset() {
+    this.state = 0;
+    this.rxFlag = 0;
+    this.rxLen = 0;
+    this.rxBuf = [];
+    this.crcLo = 0;
+  }
+
+  feed(chunk) {
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i] & 0xFF;
+
+      switch (this.state) {
+        case 0: // Wait MAGIC 1 (0xAA)
+          if (b === UART_MAGIC_1) this.state = 1;
+          break;
+        case 1: // Wait MAGIC 2 (0x55)
+          if (b === UART_MAGIC_2) this.state = 2;
+          else if (b !== UART_MAGIC_1) this.state = 0;
+          break;
+        case 2: // Flag byte
+          this.rxFlag = b;
+          this.state = 3;
+          break;
+        case 3: // Length byte
+          this.rxLen = b;
+          this.rxBuf = [];
+          if (this.rxLen > 100) {
+            this.state = 0;
+          } else if (this.rxLen === 0) {
+            this.state = 5;
+          } else {
+            this.state = 4;
+          }
+          break;
+        case 4: // Universal Frame payload bytes
+          this.rxBuf.push(b);
+          if (this.rxBuf.length >= this.rxLen) this.state = 5;
+          break;
+        case 5: // CRC low byte
+          this.crcLo = b;
+          this.state = 6;
+          break;
+        case 6: { // CRC high byte
+          const rxCrc = this.crcLo | (b << 8);
+          const payloadBytes = new Uint8Array(this.rxBuf);
+
+          const crcInput = new Uint8Array(2 + this.rxLen);
+          crcInput[0] = this.rxFlag;
+          crcInput[1] = this.rxLen;
+          crcInput.set(payloadBytes, 2);
+
+          const calcZephyr = crc16ZephyrCcitt(0xFFFF, crcInput);
+          const calcFalse = crc16CcittFalse(0xFFFF, crcInput);
+
+          let matchedVariant = null;
+          if (this.crcMode === 'zephyr' && calcZephyr === rxCrc) matchedVariant = 'zephyr';
+          else if (this.crcMode === 'ccitt-false' && calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+          else if (this.crcMode === 'auto') {
+            if (calcZephyr === rxCrc) matchedVariant = 'zephyr';
+            else if (calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+          }
+
+          const wireBytes = new Uint8Array(4 + this.rxLen + 2);
+          wireBytes[0] = UART_MAGIC_1;
+          wireBytes[1] = UART_MAGIC_2;
+          wireBytes[2] = this.rxFlag;
+          wireBytes[3] = this.rxLen;
+          wireBytes.set(payloadBytes, 4);
+          wireBytes[4 + this.rxLen] = this.crcLo;
+          wireBytes[4 + this.rxLen + 1] = b;
+
+          if (matchedVariant) {
+            this.onFrame?.({
+              flag: this.rxFlag,
+              payloadBytes,
+              wireBytes,
+              crc: rxCrc,
+              crcVariant: matchedVariant,
+            });
+          } else {
+            this.onCrcError?.({
+              rxCrc,
+              calcZephyr,
+              calcFalse,
+              wireBytes,
+            });
+          }
+
+          this.state = 0;
+          break;
+        }
+      }
+    }
+  }
+}

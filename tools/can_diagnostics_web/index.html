@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>DEOS CAN-FD Diagnostics</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Control Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">D</div>
+        <div>
+          <h1 class="brand-title">DEOS CAN-FD Diagnostics</h1>
+          <p class="brand-sub">Passive Bridge Monitor &middot; UART Framed Universal v1.2</p>
+        </div>
+      </div>
+
+      <div class="controls" role="toolbar" aria-label="Connection and capture controls">
+        <div class="status-pill" id="conn-pill" data-state="disconnected" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="conn-label">Disconnected</span>
+        </div>
+
+        <label class="field-inline" title="Bridge UART Baudrate (default 115200 for USART6)">
+          <span class="field-label">Baud</span>
+          <select id="baud-select" aria-label="UART baudrate">
+            <option value="115200" selected>115200</option>
+            <option value="230400">230400</option>
+            <option value="460800">460800</option>
+            <option value="921600">921600</option>
+          </select>
+        </label>
+
+        <label class="field-inline" title="CRC-16 verification algorithm">
+          <span class="field-label">CRC</span>
+          <select id="crc-select" aria-label="CRC verification mode">
+            <option value="auto" selected>Auto</option>
+            <option value="zephyr">Zephyr CCITT</option>
+            <option value="ccitt-false">CCITT-FALSE</option>
+          </select>
+        </label>
+
+        <button type="button" class="btn btn-primary" id="btn-connect">Connect Serial</button>
+        <button type="button" class="btn btn-secondary" id="btn-demo">Demo Bus</button>
+        <button type="button" class="btn btn-ghost" id="btn-pause" disabled>Pause</button>
+        <button type="button" class="btn btn-ghost" id="btn-clear">Clear</button>
+        <button type="button" class="btn btn-ghost" id="btn-export">Export CSV</button>
+        <button type="button" class="btn btn-ghost" id="btn-wiring" title="Hardware wiring &amp; protocol info">Wiring</button>
+      </div>
+    </header>
+
+    <!-- Unsupported Browser Banner (shown only if Web Serial API missing) -->
+    <div class="banner-warn" id="serial-warn" hidden role="alert">
+      <strong>Web Serial API unavailable in this browser.</strong>
+      Use Chrome or Edge on <code>http://localhost</code> to connect to the STM32 USB-UART adapter.
+      You can still click <strong>Demo Bus</strong> to explore the live dashboard.
+    </div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-strip" aria-label="Bus statistics">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Frames</span>
+        <strong class="kpi-value" id="kpi-total">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Bus Rate</span>
+        <strong class="kpi-value" id="kpi-fps">0 <small>fps</small></strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Active Nodes</span>
+        <strong class="kpi-value" id="kpi-nodes">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Fault Events</span>
+        <strong class="kpi-value" id="kpi-faults">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">CRC Errors</span>
+        <strong class="kpi-value" id="kpi-crc">0</strong>
+      </div>
+    </section>
+
+    <!-- View Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Diagnostic views">
+      <button type="button" class="tab is-active" role="tab" aria-selected="true" data-view="telemetry">
+        Live Telemetry
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-view="sniffer">
+        Packet Sniffer <span class="tab-badge" id="badge-sniffer">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-view="faults">
+        Faults <span class="tab-badge" id="badge-faults">0</span>
+      </button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- VIEW 1: LIVE TELEMETRY -->
+      <section class="view is-active" id="view-telemetry" role="tabpanel">
+        <div class="section-head">
+          <h2>Active Bus Nodes</h2>
+          <span class="section-hint">Nodes auto-appear as heartbeats or telemetry arrive</span>
+        </div>
+        <div class="node-grid" id="node-grid">
+          <div class="empty-card">
+            Waiting for traffic&hellip; Click <strong>Connect Serial</strong> or <strong>Demo Bus</strong>.
+          </div>
+        </div>
+
+        <div class="section-head">
+          <h2>Subsystem Telemetry</h2>
+          <span class="section-hint">Decoded live from packed DEOS ICD v1.2 structs</span>
+        </div>
+        <div class="telemetry-grid">
+          <!-- BMS Card -->
+          <article class="tele-card" id="card-bms">
+            <header class="tele-head">
+              <h3>BMS Pack</h3>
+              <span class="badge badge-muted" id="bms-source">NO DATA</span>
+            </header>
+            <div class="tele-hero">
+              <div>
+                <span class="tele-big" id="bms-voltage">--.--</span>
+                <span class="tele-unit">V</span>
+              </div>
+              <div class="tele-submetrics">
+                <span>Current <strong id="bms-current">--.- A</strong></span>
+                <span>Temp <strong id="bms-temp">--.- °C</strong></span>
+              </div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>State of Charge</span>
+                <strong id="bms-soc">-- %</strong>
+              </div>
+              <div class="meter-track"><div class="meter-fill" id="bms-soc-bar" style="width: 0%"></div></div>
+            </div>
+            <dl class="kv-mini">
+              <div><dt>Min Cell</dt><dd id="bms-min-cell">-.--- V</dd></div>
+              <div><dt>Max Cell</dt><dd id="bms-max-cell">-.--- V</dd></div>
+              <div><dt>Delta</dt><dd id="bms-delta">-- mV</dd></div>
+              <div><dt>Cells</dt><dd id="bms-cells">--</dd></div>
+            </dl>
+          </article>
+
+          <!-- Traction Card -->
+          <article class="tele-card" id="card-traction">
+            <header class="tele-head">
+              <h3>Traction</h3>
+              <span class="badge badge-muted" id="trac-gear">NO DATA</span>
+            </header>
+            <div class="tele-hero">
+              <div>
+                <span class="tele-big" id="trac-speed">--.--</span>
+                <span class="tele-unit">m/s</span>
+              </div>
+              <div class="tele-submetrics">
+                <span>Motor <strong id="trac-current">--.- A</strong></span>
+                <span>Slip <strong id="trac-slip">--</strong></span>
+              </div>
+            </div>
+            <dl class="kv-mini">
+              <div><dt>Motor Temp</dt><dd id="trac-mot-temp">--.- °C</dd></div>
+              <div><dt>Inverter Temp</dt><dd id="trac-inv-temp">--.- °C</dd></div>
+            </dl>
+          </article>
+
+          <!-- Steering Card -->
+          <article class="tele-card" id="card-steering">
+            <header class="tele-head">
+              <h3>Steering</h3>
+              <span class="badge badge-muted" id="steer-track">NO DATA</span>
+            </header>
+            <div class="tele-hero">
+              <div>
+                <span class="tele-big" id="steer-angle">--.--</span>
+                <span class="tele-unit">deg</span>
+              </div>
+              <div class="tele-submetrics">
+                <span>Yaw Rate <strong id="steer-yaw">--.-- °/s</strong></span>
+                <span>Current <strong id="steer-current">--.- A</strong></span>
+              </div>
+            </div>
+            <div class="center-bar-wrap" aria-label="Steering angle bar">
+              <div class="center-bar-axis">
+                <span>-45°</span><span>0°</span><span>+45°</span>
+              </div>
+              <div class="center-bar-track">
+                <div class="center-bar-zero"></div>
+                <div class="center-bar-thumb" id="steer-thumb" style="left: 50%"></div>
+              </div>
+            </div>
+            <dl class="kv-mini">
+              <div><dt>Motor Temp</dt><dd id="steer-temp">--.- °C</dd></div>
+            </dl>
+          </article>
+
+          <!-- Brake Card -->
+          <article class="tele-card" id="card-brake">
+            <header class="tele-head">
+              <h3>Brake</h3>
+              <span class="badge badge-muted" id="brake-state">NO DATA</span>
+            </header>
+            <div class="tele-hero">
+              <div>
+                <span class="tele-big" id="brake-force">---</span>
+                <span class="tele-unit">N</span>
+              </div>
+              <div class="tele-submetrics">
+                <span>Position <strong id="brake-pos">--.-- mm</strong></span>
+                <span>Current <strong id="brake-current">--.- A</strong></span>
+              </div>
+            </div>
+            <dl class="kv-mini">
+              <div><dt>Long. Accel</dt><dd id="brake-decel">--.-- m/s²</dd></div>
+              <div><dt>Park Brake</dt><dd id="brake-park">--</dd></div>
+            </dl>
+          </article>
+
+          <!-- IMU Card -->
+          <article class="tele-card" id="card-imu">
+            <header class="tele-head">
+              <h3>IMU / Sensors</h3>
+              <span class="badge badge-muted" id="imu-badge">NO DATA</span>
+            </header>
+            <dl class="kv-stack">
+              <div>
+                <dt>Accel (m/s²)</dt>
+                <dd id="imu-accel" class="mono">X: --  Y: --  Z: --</dd>
+              </div>
+              <div>
+                <dt>Gyro (°/s)</dt>
+                <dd id="imu-gyro" class="mono">X: --  Y: --  Z: --</dd>
+              </div>
+              <div>
+                <dt>Mag (uT)</dt>
+                <dd id="imu-mag" class="mono">X: --  Y: --  Z: --</dd>
+              </div>
+            </dl>
+          </article>
+
+          <!-- Lighting & Calibration Card -->
+          <article class="tele-card" id="card-misc">
+            <header class="tele-head">
+              <h3>Lighting &amp; Calibration</h3>
+              <span class="badge badge-muted" id="cal-badge">IDLE</span>
+            </header>
+            <div class="lights-row" id="lights-row">
+              <div class="light-pill" id="light-head">Headlight</div>
+              <div class="light-pill" id="light-brake">Brake</div>
+              <div class="light-pill" id="light-left">Left</div>
+              <div class="light-pill" id="light-right">Right</div>
+              <div class="light-pill" id="light-hazard">Hazard</div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-label">
+                <span id="cal-routine">No calibration data</span>
+                <strong id="cal-pct">0%</strong>
+              </div>
+              <div class="meter-track"><div class="meter-fill meter-accent" id="cal-bar" style="width: 0%"></div></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PACKET SNIFFER -->
+      <section class="view" id="view-sniffer" role="tabpanel" hidden>
+        <div class="filter-bar">
+          <label class="field-inline">
+            <span class="field-label">Node</span>
+            <select id="filter-node"><option value="">All Nodes</option></select>
+          </label>
+          <label class="field-inline">
+            <span class="field-label">Service</span>
+            <select id="filter-service"><option value="">All Services</option></select>
+          </label>
+          <label class="field-inline">
+            <span class="field-label">Class</span>
+            <select id="filter-class"><option value="">All Classes</option></select>
+          </label>
+          <input type="search" id="filter-search" class="search-input" placeholder="Search command, node, payload hex...">
+          <label class="check-inline">
+            <input type="checkbox" id="chk-autoscroll" checked>
+            <span>Auto-scroll</span>
+          </label>
+        </div>
+
+        <div class="sniffer-split">
+          <div class="table-wrap" id="sniffer-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Time</th>
+                  <th>Prio</th>
+                  <th>Route (Src &rarr; Dst)</th>
+                  <th>Class</th>
+                  <th>Service</th>
+                  <th>Command</th>
+                  <th>Seq</th>
+                  <th>Len</th>
+                  <th>Decoded Summary</th>
+                </tr>
+              </thead>
+              <tbody id="sniffer-tbody"></tbody>
+            </table>
+          </div>
+
+          <aside class="inspector" id="inspector" aria-label="Selected packet inspector">
+            <header class="inspector-head">
+              <h3>Packet Inspector</h3>
+              <span class="badge badge-muted" id="insp-id">Select a row</span>
+            </header>
+            <div class="inspector-body" id="inspector-body">
+              <p class="muted-text">Click any packet row in the stream to inspect its Universal Frame header, decoded fields, raw payload, and UART CRC-16 wire bytes.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 3: FAULTS MONITOR -->
+      <section class="view" id="view-faults" role="tabpanel" hidden>
+        <div class="table-wrap faults-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Node</th>
+                <th>Fault ID</th>
+                <th>Fault Name</th>
+                <th>Severity</th>
+                <th>State</th>
+                <th>Count</th>
+                <th>Last Occur (ms)</th>
+              </tr>
+            </thead>
+            <tbody id="faults-tbody">
+              <tr>
+                <td colspan="8" class="empty-cell">No fault frames received yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Hardware Wiring & Protocol Modal -->
+  <dialog class="modal" id="wiring-dialog" aria-labelledby="wiring-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <h2 id="wiring-title">STM32 Bridge Wiring &amp; Protocol</h2>
+        <button type="button" class="btn btn-ghost" id="btn-close-wiring" aria-label="Close dialog">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p>Connect a USB-to-UART adapter (3.3V logic) to the STM32 bridge pins configured in <code>apps/diagnosis_control_node</code>:</p>
+        <dl class="kv-dialog">
+          <div><dt>NUCLEO-H563ZI (USART6)</dt><dd><code>PG14</code> (TX &rarr; Adapter RX), <code>PG9</code> (RX &rarr; Adapter TX), <code>GND</code></dd></div>
+          <div><dt>CAN-FD (FDCAN1)</dt><dd><code>PD0</code> (RX), <code>PD1</code> (TX) &mdash; 500k nominal / 2M data (listen-only)</dd></div>
+          <div><dt>UART Speed</dt><dd><code>115200 8N1</code></dd></div>
+          <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [flag] [len] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
+          <div><dt>CRC Auto Mode</dt><dd>Validates both Zephyr <code>crc16_ccitt</code> (reflected) and <code>crc16_itu_t</code> / CCITT-FALSE automatically.</dd></div>
+        </dl>
+        <p class="muted-text">Note: Web Serial requires Chrome or Edge served from <code>http://localhost</code> (e.g. <code>python3 -m http.server 8080</code>).</p>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
