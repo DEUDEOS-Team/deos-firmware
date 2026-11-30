@@ -3,6 +3,8 @@
 #include "transport/eth_ros_bridge.hpp"
 #include "transport/uart_lora.hpp"
 #include <deos/deos_can.h>
+#include <deos/deos_cal.h>
+#include <deos/deos_storage.h>
 #include "io/ImuSensor.hpp"
 #include <zephyr/logging/log.h>
 
@@ -53,6 +55,20 @@ extern "C" {
             deos_state_t req_state = (deos_state_t)msg->payload[0];
             LOG_INF("Received SET_STATE command from %s (0x%02X): requesting state %s", 
                     deos_node_name(msg->source), msg->source, state_to_str(req_state));
+
+            if (req_state == DEOS_STATE_CALIBRATING) {
+                deos_state_t cur = app.get_state();
+                if ((cur != DEOS_STATE_STANDBY && cur != DEOS_STATE_CALIBRATING) ||
+                    app.safety_manager.is_estop_triggered()) {
+                    LOG_WRN("SET_STATE(CALIBRATING) rejected from %s (estop=%d)",
+                            state_to_str(cur), app.safety_manager.is_estop_triggered());
+                    deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
+                    return 0;
+                }
+            } else if (app.get_state() == DEOS_STATE_CALIBRATING) {
+                deos_cal_abort_all();
+            }
+
             app.set_state(req_state);
             deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
         } else {
@@ -104,7 +120,7 @@ extern "C" {
     }
 
     deos_transport_t c_routing_policy(deos_node_id_t destination) {
-        if (destination == DEOS_NODE_MAIN_STM32) {
+        if (destination == DEOS_NODE_MAIN_STM32 || destination == DEOS_NODE_IMU) {
             return DEOS_TRANSPORT_LOCAL;
         } else if (destination == DEOS_NODE_GLOBAL_BROADCAST) {
             return DEOS_TRANSPORT_BROADCAST_ALL;
@@ -145,8 +161,15 @@ int MainApp::init() {
     deos_router_set_lookup_fn(c_routing_policy);
 
     /* Düğüm kimlik ve yetenek metaverisini kaydet (GET_NODE_INFO) */
-    uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_LIGHTING);
+    uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
+                                  (1U << DEOS_SERVICE_CALIBRATION) |
+                                  (1U << DEOS_SERVICE_LIGHTING);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0, supported_services);
+
+    int storage_rc = deos_storage_init();
+    if (storage_rc != 0) {
+        LOG_WRN("DEOS NVS storage init returned %d (calibration persistence degraded)", storage_rc);
+    }
     
     /* DEOS çekirdeğine Heartbeat paketlerini nereye düşüreceğini söylüyoruz */
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, heartbeat_rx_callback, NULL);
@@ -172,6 +195,7 @@ int MainApp::init() {
     EthRosBridge::getInstance().init();
     UartLora::getInstance().init();
     ImuSensor::getInstance().init();
+    calibration_manager.init(*this);
 
     return 0;
 }
@@ -220,6 +244,7 @@ void MainApp::run() {
         /* --- DONANIMSAL KESME / GÜVENLİK KONTROLÜ (EDGE DETECTION) --- */
         if (estop_pressed && !last_estop_state) {
             LOG_ERR("!!! EMERGENCY STOP TRIGGERED !!!");
+            deos_cal_abort_all();
             set_state(DEOS_STATE_SAFE);
         } else if (!estop_pressed && last_estop_state) {
             LOG_INF("E-STOP Released.");
@@ -227,6 +252,9 @@ void MainApp::run() {
         }
         
         last_estop_state = estop_pressed;
+
+        /* --- CALIBRATION ENGINE TICK (O(1) lockless no-op when idle) --- */
+        deos_cal_tick();
 
         /* --- NETWORK (NODE) WATCHDOG --- */
         network_monitor.check_watchdog(*this);

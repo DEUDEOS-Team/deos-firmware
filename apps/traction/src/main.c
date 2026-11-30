@@ -15,8 +15,11 @@
 #include <zephyr/device.h>
 #include <deos/deos.h>
 #include <deos/deos_can.h>
+#include <deos/deos_cal.h>
 #include <deos/deos_fault.h>
+#include <deos/deos_storage.h>
 #include <stdlib.h>
+#include <errno.h>
 
 LOG_MODULE_REGISTER(traction_app, LOG_LEVEL_INF);
 
@@ -39,6 +42,19 @@ static uint8_t      g_wheel_slip = 0;         /* 0: Normal */
 
 static uint32_t     g_rx_count = 0;
 static uint32_t     g_tx_count = 0;
+
+/* Calibration Data (Persisted in STM32 NVS) */
+#define TRACTION_CAL_SCHEMA_VER 1U
+#define TRACTION_CAL_VALID_BIT  (1U << 0)
+
+struct traction_cal_data {
+    uint16_t throttle_zero_mv; /* Analog throttle 0% PWM offset in mV */
+} __attribute__((packed));
+
+static struct traction_cal_data g_cal_active  = { .throttle_zero_mv = 0 };
+static struct traction_cal_data g_cal_pending = { .throttle_zero_mv = 0 };
+static uint16_t g_cal_sample_cnt = 0;
+static uint32_t g_cal_mv_sum = 0;
 
 static const char *state_to_str(deos_state_t s)
 {
@@ -202,13 +218,20 @@ static int handle_set_state(const deos_message_t *msg, void *user_data)
             msg->source, state_to_str(g_current_state), state_to_str(new_state));
     LOG_INF("================================================================");
 
+    deos_state_t prev_state = g_current_state;
     g_current_state = new_state;
 
-    if (g_current_state == DEOS_STATE_SAFE || g_current_state == DEOS_STATE_FAULT) {
+    if (prev_state == DEOS_STATE_CALIBRATING && new_state != DEOS_STATE_CALIBRATING) {
+        deos_cal_abort_all();
+    }
+
+    if (g_current_state == DEOS_STATE_SAFE ||
+        g_current_state == DEOS_STATE_FAULT ||
+        g_current_state == DEOS_STATE_CALIBRATING) {
         g_target_speed = 0;
         g_simulated_speed = 0;
         g_motor_current = 0;
-        LOG_WRN("Traction in SAFE/FAULT mode: Output power cut off!");
+        LOG_WRN("Traction in %s: Output power cut off!", state_to_str(g_current_state));
     }
 
     /* Acknowledge state change to sender */
@@ -240,6 +263,12 @@ static int handle_set_target_speed(const deos_message_t *msg, void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
+
+    if (g_current_state == DEOS_STATE_CALIBRATING) {
+        LOG_WRN("SET_TARGET_SPEED rejected: Traction is in CALIBRATING state");
+        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
+        return DEOS_RESULT_NOT_ALLOWED;
+    }
 
     if (msg->payload_len < sizeof(struct deos_traction_target_payload)) {
         LOG_WRN("Invalid SET_TARGET_SPEED payload length: %d", msg->payload_len);
@@ -394,6 +423,130 @@ static void raw_can_callback(const struct device *dev, struct can_frame *frame, 
 }
 
 /* ========================================================================= */
+/*                    CALIBRATION ROUTINE TEMPLATE (NVS)                     */
+/* ========================================================================= */
+
+static deos_state_t traction_state_provider(void *ctx)
+{
+    ARG_UNUSED(ctx);
+    return g_current_state;
+}
+
+static int cal_throttle_zero_start(const struct deos_calibration_start_payload *req,
+                                   uint16_t *out_fault_id, void *ctx)
+{
+    ARG_UNUSED(req);
+    ARG_UNUSED(ctx);
+
+    if (g_simulated_speed != 0) {
+        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        return DEOS_CAL_STEP_FAILED;
+    }
+
+    /* Hold throttle PWM at 0% and sample analog buffer output */
+    g_target_speed = 0;
+    g_motor_current = 0;
+    g_cal_sample_cnt = 0;
+    g_cal_mv_sum = 0;
+
+    LOG_INF("TRACTION_THROTTLE_ZERO calibration started (PWM=0%%)");
+    return DEOS_CAL_STEP_RUNNING;
+}
+
+static int cal_throttle_zero_step(uint8_t *progress_pct, uint8_t *step_id,
+                                  uint16_t *out_fault_id, void *ctx)
+{
+    ARG_UNUSED(out_fault_id);
+    ARG_UNUSED(ctx);
+    const uint16_t kTargetSamples = 25U; /* 25 * 20 ms = 500 ms */
+
+    /* Placeholder ADC reading (replace with Zephyr ADC read on RC+MCP6002 output) */
+    uint16_t sample_mv = 45U;
+    g_cal_mv_sum += sample_mv;
+    g_cal_sample_cnt++;
+
+    *step_id = 0;
+    *progress_pct = (uint8_t)((g_cal_sample_cnt * 100U) / kTargetSamples);
+
+    if (g_cal_sample_cnt < kTargetSamples) {
+        return DEOS_CAL_STEP_RUNNING;
+    }
+
+    g_cal_pending.throttle_zero_mv = (uint16_t)(g_cal_mv_sum / kTargetSamples);
+    LOG_INF("TRACTION_THROTTLE_ZERO measured offset: %u mV", g_cal_pending.throttle_zero_mv);
+    return DEOS_CAL_STEP_DONE;
+}
+
+static void cal_throttle_zero_abort(void *ctx)
+{
+    ARG_UNUSED(ctx);
+    g_cal_sample_cnt = 0;
+    g_cal_mv_sum = 0;
+}
+
+static int cal_throttle_zero_save(void *ctx)
+{
+    ARG_UNUSED(ctx);
+    int rc = deos_storage_save(DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO,
+                               TRACTION_CAL_SCHEMA_VER,
+                               &g_cal_pending, sizeof(g_cal_pending));
+    if (rc != 0) {
+        return rc;
+    }
+    g_cal_active = g_cal_pending;
+    deos_fault_clear(DEOS_FAULT_CAL_UNCALIBRATED);
+    deos_fault_clear(DEOS_FAULT_CAL_DATA_CORRUPT);
+    return 0;
+}
+
+static int cal_throttle_zero_clear(void *ctx)
+{
+    ARG_UNUSED(ctx);
+    int rc = deos_storage_delete(DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO);
+    if (rc != 0 && rc != -ENOENT) {
+        return rc;
+    }
+    g_cal_active.throttle_zero_mv = 0;
+    g_cal_pending.throttle_zero_mv = 0;
+    deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+    return 0;
+}
+
+static void traction_calibration_init(void)
+{
+    int st_rc = deos_storage_init();
+    if (st_rc != 0) {
+        LOG_WRN("Traction NVS storage init returned %d", st_rc);
+    }
+
+    deos_cal_set_state_provider(traction_state_provider, NULL);
+
+    deos_cal_routine_ops_t ops = {
+        .routine_id        = DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO,
+        .default_timeout_s = 10,
+        .valid_bit         = TRACTION_CAL_VALID_BIT,
+        .start             = cal_throttle_zero_start,
+        .step              = cal_throttle_zero_step,
+        .abort             = cal_throttle_zero_abort,
+        .save              = cal_throttle_zero_save,
+        .clear             = cal_throttle_zero_clear,
+    };
+    deos_cal_register_routine(&ops, NULL);
+
+    int load_rc = deos_storage_load(DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO,
+                                    TRACTION_CAL_SCHEMA_VER,
+                                    &g_cal_active, sizeof(g_cal_active));
+    if (load_rc == 0) {
+        deos_cal_set_valid_mask(TRACTION_CAL_VALID_BIT);
+        LOG_INF("Loaded TRACTION_THROTTLE_ZERO from NVS: %u mV", g_cal_active.throttle_zero_mv);
+    } else if (load_rc == -EBADMSG) {
+        deos_fault_raise(DEOS_FAULT_CAL_DATA_CORRUPT, DEOS_FAULT_SEVERITY_ERROR);
+    } else {
+        deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+    }
+}
+
+/* ========================================================================= */
 /*                               MAIN ENTRY POINT                            */
 /* ========================================================================= */
 
@@ -425,8 +578,11 @@ int main(void)
     /* Register Node Metadata & Capabilities */
     uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
                                   (1U << DEOS_SERVICE_TRACTION) |
+                                  (1U << DEOS_SERVICE_CALIBRATION) |
                                   (1U << DEOS_SERVICE_DIAGNOSTIC);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 1, 0, 0x54524143 /* 'TRAC' */, supported_services);
+
+    traction_calibration_init();
 
     /* 3. Initialize CAN-FD Transport */
     const struct device *can_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_can_primary));
@@ -508,6 +664,9 @@ int main(void)
     while (1) {
         k_sleep(K_MSEC(20));
         ms_counter += 20;
+
+        /* Advance active calibration routine if any (O(1) no-op when idle) */
+        deos_cal_tick();
 
         /* Update LEDs based on current system state (identical to main_node LedController) */
         leds_update(g_current_state, ms_counter);

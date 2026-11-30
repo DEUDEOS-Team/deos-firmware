@@ -5,10 +5,10 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 560c6a5fab270e248093dca6f962d71ceca351b9
-  docs: 30ddf58148581012f85a1603b312a2e3dc6daa31
-  deos_core: c0051b7548b03c09d4e4716730ed0451c8975266
-  deos_protocol: 0ebda917b53cdc66db46a13f6ced496421ad2d61
+  firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
+  docs: 2dcd72a551df7e4100d0679dce825eaf90eecf78
+  deos_core: ef5ee64d1faafc6807ba7f1e43f21152623283d8
+  deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
   deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
 confidence_rule: source-code-overrides-this-file
 ```
@@ -72,17 +72,19 @@ Applications currently compile library `.c` files explicitly in their `CMakeList
 
 Canonical lookup paths:
 
-- IDs/enums/version/timing: `lib/deos_core/include/deos/deos_icd.h`
-- message and payload structs: `lib/deos_core/include/deos/deos_types.h`
+- IDs/enums/version/timing: `lib/deos_protocol/include/deos/deos_icd.h`
+- message and payload structs: `lib/deos_protocol/include/deos/deos_types.h`
 - public runtime API: `lib/deos_core/include/deos/deos.h`
-- universal frame: `lib/deos_core/include/deos/deos_frame.h`
+- universal frame: `lib/deos_protocol/include/deos/deos_frame.h`
 - fault IDs/API: `lib/deos_core/include/deos/deos_fault.h`
+- calibration engine API: `lib/deos_core/include/deos/deos_cal.h`
+- optional NVS + CRC32 storage API: `lib/deos_core/include/deos/deos_storage.h`
 - CAN API: `lib/deos_transport_can/include/deos/deos_can.h`
 
 Stable snapshot facts:
 
 ```yaml
-protocol_version: 0x11
+protocol_version: 0x12
 max_payload_bytes: 60
 universal_frame:
   header_bytes: 9
@@ -177,7 +179,7 @@ Rules:
 `main_node` is the only current router. Its policy in `apps/main_node/src/MainApp.cpp` maps:
 
 ```yaml
-MAIN_STM32: LOCAL
+MAIN_STM32, IMU: LOCAL
 GLOBAL_BROADCAST: BROADCAST_ALL
 CAN_BROADCAST: CAN_FD
 GROUND_CONTROL: UART_LORA
@@ -236,7 +238,7 @@ critical_watchdog_nodes: [BMS_MAIN, BMS_AUX, TRACTION, BRAKE, STEERING]
 
 Registered application handlers include heartbeat, `SET_STATE` as COMMAND and REQUEST, `GET_STATE` as REQUEST, and lighting commands/status request. Core handles some system behavior automatically; inspect dispatch before duplicating PING/PONG or subscription logic. `MainApp::set_state` applies local LED safety behavior before broadcasting so transport trouble cannot delay local SAFE indication. LED shared state is mutex-protected.
 
-The hosted IMU registers a SENSORS/IMU_DATA REQUEST handler. Each call returns one placeholder STATUS sample to the requester. Periodic subscriptions invoke this handler through the core subscription scheduler.
+The hosted IMU registers a SENSORS/IMU_DATA REQUEST handler (subtracting NVS-persisted static biases) and `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` via `deos_cal`. `CalibrationManager` orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with E-STOP abort protection; `MainApp::set_state` only permits `CALIBRATING` from `STANDBY` while E-STOP is inactive.
 
 ### traction
 
@@ -248,7 +250,7 @@ board_reference: nucleo_h563zi
 handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TRACTION_SET_TARGET_SPEED, TRACTION_SET_GEAR, TRACTION_SET_TORQUE_LIMIT, TRACTION_GET_STATUS, LIGHTING_STATUS]
 ```
 
-`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, simulated telemetry, command validation, responses, CAN startup, and state LEDs.
+`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, simulated telemetry, command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
 
 ### bms_gateway
 

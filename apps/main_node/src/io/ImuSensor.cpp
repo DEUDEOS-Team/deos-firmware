@@ -1,46 +1,206 @@
 #include "ImuSensor.hpp"
+#include "../MainApp.hpp"
 #include <errno.h>
 #include <deos/deos.h>
+#include <deos/deos_cal.h>
+#include <deos/deos_fault.h>
+#include <deos/deos_storage.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <string.h>
 
 LOG_MODULE_REGISTER(imu_sensor, LOG_LEVEL_INF);
 
+static constexpr uint16_t kImuCalSchemaVersion = 1U;
+static constexpr uint16_t kImuCalValidBit      = (1U << 0);
+static constexpr int16_t  kGravityZ_001ms2     = 981; /* 9.81 m/s^2 in 0.01 m/s^2 */
+static constexpr int32_t  kMaxGyroSpread       = 250; /* 2.50 deg/s noise guard */
+
+static deos_state_t imu_state_provider(void *ctx) {
+    ARG_UNUSED(ctx);
+    return MainApp::getInstance().get_state();
+}
+
+void ImuSensor::read_raw_sample(struct deos_sensor_imu_payload &out) {
+    memset(&out, 0, sizeof(out));
+    out.accel_x = 100; /* 1.0 m/s^2 placeholder */
+    out.accel_y = 50;  /* 0.5 m/s^2 placeholder */
+    out.accel_z = 981; /* 9.81 m/s^2 placeholder */
+    const uint32_t phase = (k_uptime_get_32() / 100U) % 200U;
+    out.gyro_z = static_cast<int16_t>(static_cast<int32_t>(phase) - 100);
+}
+
+void ImuSensor::read_compensated_sample(struct deos_sensor_imu_payload &out) const {
+    read_raw_sample(out);
+    out.accel_x = static_cast<int16_t>(out.accel_x - active_cal_.accel_bias_x);
+    out.accel_y = static_cast<int16_t>(out.accel_y - active_cal_.accel_bias_y);
+    out.accel_z = static_cast<int16_t>(out.accel_z - active_cal_.accel_bias_z);
+    out.gyro_x  = static_cast<int16_t>(out.gyro_x  - active_cal_.gyro_bias_x);
+    out.gyro_y  = static_cast<int16_t>(out.gyro_y  - active_cal_.gyro_bias_y);
+    out.gyro_z  = static_cast<int16_t>(out.gyro_z  - active_cal_.gyro_bias_z);
+}
+
 static int imu_data_request(const deos_message_t *request, void *user_data) {
-  ARG_UNUSED(user_data);
+    ARG_UNUSED(user_data);
 
-  if (request->destination != DEOS_NODE_IMU || request->payload_len != 0) {
-    return -EINVAL;
-  }
+    if (request->destination != DEOS_NODE_IMU || request->payload_len != 0) {
+        return -EINVAL;
+    }
 
-  struct deos_sensor_imu_payload sample = {};
-  sample.accel_x = 100; /* 1.0 m/s^2 */
-  sample.accel_y = 50;  /* 0.5 m/s^2 */
-  sample.accel_z = 981; /* 9.81 m/s^2 */
-  const uint32_t phase = (k_uptime_get_32() / 100U) % 200U;
-  sample.gyro_z = static_cast<int16_t>(static_cast<int32_t>(phase) - 100);
+    struct deos_sensor_imu_payload sample = {};
+    ImuSensor::getInstance().read_compensated_sample(sample);
 
-  return deos_send_from_node(DEOS_NODE_IMU, request->source, DEOS_PRIO_STATUS,
-                             DEOS_CLASS_STATUS, DEOS_SERVICE_SENSORS,
-                             DEOS_CMD_SENSOR_IMU_DATA, &sample, sizeof(sample));
+    return deos_send_from_node(DEOS_NODE_IMU, request->source, DEOS_PRIO_STATUS,
+                               DEOS_CLASS_STATUS, DEOS_SERVICE_SENSORS,
+                               DEOS_CMD_SENSOR_IMU_DATA, &sample, sizeof(sample));
+}
+
+int ImuSensor::cal_start_cb(const struct deos_calibration_start_payload *req,
+                            uint16_t *out_fault_id, void *ctx) {
+    ARG_UNUSED(out_fault_id);
+    auto *self = static_cast<ImuSensor *>(ctx);
+
+    self->target_samples_ = (req->arg0 >= 10 && req->arg0 <= 500)
+                                ? static_cast<uint16_t>(req->arg0)
+                                : 50U;
+    self->sample_count_ = 0;
+    self->sum_ax_ = self->sum_ay_ = self->sum_az_ = 0;
+    self->sum_gx_ = self->sum_gy_ = self->sum_gz_ = 0;
+    self->min_gz_ = 32767;
+    self->max_gz_ = -32768;
+
+    LOG_INF("IMU_STATIC_BIAS started (%u samples)", self->target_samples_);
+    return DEOS_CAL_STEP_RUNNING;
+}
+
+int ImuSensor::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
+                           uint16_t *out_fault_id, void *ctx) {
+    auto *self = static_cast<ImuSensor *>(ctx);
+
+    struct deos_sensor_imu_payload raw = {};
+    read_raw_sample(raw);
+
+    self->sum_ax_ += raw.accel_x;
+    self->sum_ay_ += raw.accel_y;
+    self->sum_az_ += (raw.accel_z - kGravityZ_001ms2);
+    self->sum_gx_ += raw.gyro_x;
+    self->sum_gy_ += raw.gyro_y;
+    self->sum_gz_ += raw.gyro_z;
+
+    if (raw.gyro_z < self->min_gz_) self->min_gz_ = raw.gyro_z;
+    if (raw.gyro_z > self->max_gz_) self->max_gz_ = raw.gyro_z;
+
+    self->sample_count_++;
+    *step_id = 0;
+    *progress_pct = static_cast<uint8_t>((self->sample_count_ * 100U) / self->target_samples_);
+
+    if (self->sample_count_ < self->target_samples_) {
+        return DEOS_CAL_STEP_RUNNING;
+    }
+
+    int32_t spread = static_cast<int32_t>(self->max_gz_) - static_cast<int32_t>(self->min_gz_);
+    if (spread > kMaxGyroSpread) {
+        LOG_WRN("IMU_STATIC_BIAS rejected: excessive motion (gyro_z spread=%d)", spread);
+        *out_fault_id = DEOS_FAULT_CAL_SENSOR_NOISE;
+        return DEOS_CAL_STEP_FAILED;
+    }
+
+    const int32_t n = static_cast<int32_t>(self->target_samples_);
+    self->pending_cal_.accel_bias_x = static_cast<int16_t>(self->sum_ax_ / n);
+    self->pending_cal_.accel_bias_y = static_cast<int16_t>(self->sum_ay_ / n);
+    self->pending_cal_.accel_bias_z = static_cast<int16_t>(self->sum_az_ / n);
+    self->pending_cal_.gyro_bias_x  = static_cast<int16_t>(self->sum_gx_ / n);
+    self->pending_cal_.gyro_bias_y  = static_cast<int16_t>(self->sum_gy_ / n);
+    self->pending_cal_.gyro_bias_z  = static_cast<int16_t>(self->sum_gz_ / n);
+
+    LOG_INF("IMU_STATIC_BIAS computed: accel_bias=(%d,%d,%d) gyro_bias=(%d,%d,%d)",
+            self->pending_cal_.accel_bias_x, self->pending_cal_.accel_bias_y,
+            self->pending_cal_.accel_bias_z, self->pending_cal_.gyro_bias_x,
+            self->pending_cal_.gyro_bias_y, self->pending_cal_.gyro_bias_z);
+    return DEOS_CAL_STEP_DONE;
+}
+
+void ImuSensor::cal_abort_cb(void *ctx) {
+    auto *self = static_cast<ImuSensor *>(ctx);
+    self->sample_count_ = 0;
+}
+
+int ImuSensor::cal_save_cb(void *ctx) {
+    auto *self = static_cast<ImuSensor *>(ctx);
+    int rc = deos_storage_save(DEOS_CAL_ROUTINE_IMU_STATIC_BIAS,
+                               kImuCalSchemaVersion,
+                               &self->pending_cal_, sizeof(self->pending_cal_));
+    if (rc != 0) {
+        return rc;
+    }
+    self->active_cal_ = self->pending_cal_;
+    deos_fault_clear_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED);
+    deos_fault_clear_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_DATA_CORRUPT);
+    return 0;
+}
+
+int ImuSensor::cal_clear_cb(void *ctx) {
+    auto *self = static_cast<ImuSensor *>(ctx);
+    int rc = deos_storage_delete(DEOS_CAL_ROUTINE_IMU_STATIC_BIAS);
+    if (rc != 0 && rc != -ENOENT) {
+        return rc;
+    }
+    memset(&self->active_cal_, 0, sizeof(self->active_cal_));
+    memset(&self->pending_cal_, 0, sizeof(self->pending_cal_));
+    deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED,
+                              DEOS_FAULT_SEVERITY_WARNING);
+    return 0;
 }
 
 ImuSensor &ImuSensor::getInstance() {
-  static ImuSensor instance;
-  return instance;
+    static ImuSensor instance;
+    return instance;
 }
 
 void ImuSensor::init() {
-  const int node_result = deos_register_local_node(DEOS_NODE_IMU);
-  if (node_result != 0) {
-    LOG_ERR("Failed to register IMU node: %d", node_result);
-    return;
-  }
+    const int node_result = deos_register_local_node(DEOS_NODE_IMU);
+    if (node_result != 0) {
+        LOG_ERR("Failed to register IMU node: %d", node_result);
+        return;
+    }
 
-  const int handler_result = deos_register_handler_for_node(
-      DEOS_NODE_IMU, DEOS_CLASS_REQUEST, DEOS_SERVICE_SENSORS,
-      DEOS_CMD_SENSOR_IMU_DATA, imu_data_request, nullptr);
-  if (handler_result != 0) {
-    LOG_ERR("Failed to register IMU data handler: %d", handler_result);
-  }
+    uint32_t imu_services = (1U << DEOS_SERVICE_SYSTEM) |
+                            (1U << DEOS_SERVICE_SENSORS) |
+                            (1U << DEOS_SERVICE_CALIBRATION);
+    deos_set_node_info_for_node(DEOS_NODE_IMU, DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0, imu_services);
+
+    const int handler_result = deos_register_handler_for_node(
+        DEOS_NODE_IMU, DEOS_CLASS_REQUEST, DEOS_SERVICE_SENSORS,
+        DEOS_CMD_SENSOR_IMU_DATA, imu_data_request, nullptr);
+    if (handler_result != 0) {
+        LOG_ERR("Failed to register IMU data handler: %d", handler_result);
+    }
+
+    deos_cal_set_state_provider_for_node(DEOS_NODE_IMU, imu_state_provider, nullptr);
+
+    deos_cal_routine_ops_t ops = {};
+    ops.routine_id        = DEOS_CAL_ROUTINE_IMU_STATIC_BIAS;
+    ops.default_timeout_s = 10;
+    ops.valid_bit         = kImuCalValidBit;
+    ops.start             = ImuSensor::cal_start_cb;
+    ops.step              = ImuSensor::cal_step_cb;
+    ops.abort             = ImuSensor::cal_abort_cb;
+    ops.save              = ImuSensor::cal_save_cb;
+    ops.clear             = ImuSensor::cal_clear_cb;
+    deos_cal_register_routine_for_node(DEOS_NODE_IMU, &ops, this);
+
+    /* Load persisted IMU calibration from STM32 NVS */
+    int load_rc = deos_storage_load(DEOS_CAL_ROUTINE_IMU_STATIC_BIAS,
+                                    kImuCalSchemaVersion,
+                                    &active_cal_, sizeof(active_cal_));
+    if (load_rc == 0) {
+        deos_cal_set_valid_mask_for_node(DEOS_NODE_IMU, kImuCalValidBit);
+        LOG_INF("Loaded IMU static bias from NVS");
+    } else if (load_rc == -EBADMSG) {
+        deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_DATA_CORRUPT,
+                                  DEOS_FAULT_SEVERITY_ERROR);
+    } else {
+        deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED,
+                                  DEOS_FAULT_SEVERITY_WARNING);
+    }
 }
