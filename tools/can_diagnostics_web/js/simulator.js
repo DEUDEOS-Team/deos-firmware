@@ -49,7 +49,7 @@ export class DeosBusSimulator {
       sequence: this.#nextSeq(),
       ...msg,
     });
-    const wire = wrapUartFrame(uf, 0x00, 'zephyr');
+    const wire = wrapUartFrame(uf, 'ccitt-false');
     this.onBytes(wire);
   }
 

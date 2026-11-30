@@ -5,14 +5,12 @@
  *   RX: PD0
  *   TX: PD1
  *
- * Bridge UART (USART6) Physical Pin Mapping (separate from ST-Link console USART3):
- *   TX: PG14
- *   RX: PG9
+ * Host Bridge: User USB (CDC ACM on zephyr_udc0 / PA11-PA12)
+ * Debug Console: ST-Link VCP (USART3, board default)
  */
 / {
 	aliases {
-		bridge-uart = &usart6;
-		led2 = &red_led_1;
+		bridge-uart = &cdc_acm_uart0;
 	};
 };
 
@@ -21,18 +19,11 @@
 	pinctrl-names = "default";
 };
 
-&pinctrl {
-	usart6_tx_pg14: usart6_tx_pg14 {
-		pinmux = <STM32_PINMUX('G', 14, AF7)>;
-	};
-	usart6_rx_pg9: usart6_rx_pg9 {
-		pinmux = <STM32_PINMUX('G', 9, AF7)>;
-	};
-};
-
-&usart6 {
+&zephyr_udc0 {
 	status = "okay";
-	current-speed = <115200>;
-	pinctrl-0 = <&usart6_tx_pg14 &usart6_rx_pg9>;
-	pinctrl-names = "default";
+
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "DEOS Bridge CDC-ACM";
+	};
 };

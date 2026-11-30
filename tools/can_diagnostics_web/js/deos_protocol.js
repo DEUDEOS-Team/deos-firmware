@@ -411,23 +411,20 @@ export function encodeUniversalFrame(msg) {
 
 /**
  * Wrap a Universal Frame in the STM32 bridge UART framing envelope:
- * [0xAA][0x55][flag][len][universal_frame...][crc_lo][crc_hi]
+ * [0xAA][0x55][universal_frame (9 + N bytes)][crc_lo][crc_hi]
+ * where crc = crc16_itu_t(0xFFFF, universal_frame, 9 + N) (little-endian).
  */
-export function wrapUartFrame(universalBytes, flag = 0x00, crcVariant = 'zephyr') {
-  const len = universalBytes.length & 0xFF;
-  const crcFn = crcVariant === 'ccitt-false' ? crc16CcittFalse : crc16ZephyrCcitt;
-  let crc = crcFn(0xFFFF, [flag]);
-  crc = crcFn(crc, [len]);
-  if (len > 0) crc = crcFn(crc, universalBytes);
+export function wrapUartFrame(universalBytes, crcVariant = 'ccitt-false') {
+  const len = universalBytes.length;
+  const crcFn = crcVariant === 'zephyr' ? crc16ZephyrCcitt : crc16CcittFalse;
+  const crc = crcFn(0xFFFF, universalBytes);
 
-  const wire = new Uint8Array(4 + len + 2);
+  const wire = new Uint8Array(2 + len + 2);
   wire[0] = UART_MAGIC_1;
   wire[1] = UART_MAGIC_2;
-  wire[2] = flag & 0xFF;
-  wire[3] = len;
-  wire.set(universalBytes, 4);
-  wire[4 + len] = crc & 0xFF;
-  wire[4 + len + 1] = (crc >> 8) & 0xFF;
+  wire.set(universalBytes, 2);
+  wire[2 + len] = crc & 0xFF;
+  wire[2 + len + 1] = (crc >> 8) & 0xFF;
   return wire;
 }
 
@@ -779,16 +776,14 @@ export function decodePayload(msg) {
 }
 
 /**
- * Byte-by-byte UART framing state machine matching:
- *   apps/diagnosis_control_node/src/main.c
- *   tools/lora_test_suite/listener_only.py
+ * Byte-by-byte UART framing state machine matching apps/diagnosis_control_node/src/main.c:
  *
- * Frame: [0xAA][0x55][flag][len][payload (len B)][crc_lo][crc_hi]
- * Supports crcMode: 'auto' (accepts both Zephyr crc16_ccitt and CCITT-FALSE),
- *                   'zephyr' (crc16_ccitt reflected), or 'ccitt-false' (crc16_itu_t).
+ * Frame: [0xAA][0x55][universal_frame (9 + N bytes)][crc_lo][crc_hi]
+ * where payload_len is at universal_frame[8] (validated <= DEOS_MAX_PAYLOAD_LEN = 60)
+ * and crc = crc16_itu_t(0xFFFF, universal_frame, 9 + N) (little-endian).
  */
 export class UartFrameParser {
-  constructor({ onFrame, onCrcError, crcMode = 'auto' }) {
+  constructor({ onFrame, onCrcError, crcMode = 'ccitt-false' }) {
     this.onFrame = onFrame;
     this.onCrcError = onCrcError;
     this.crcMode = crcMode;
@@ -797,8 +792,7 @@ export class UartFrameParser {
 
   reset() {
     this.state = 0;
-    this.rxFlag = 0;
-    this.rxLen = 0;
+    this.expectedTotalLen = 0;
     this.rxBuf = [];
     this.crcLo = 0;
   }
@@ -812,64 +806,65 @@ export class UartFrameParser {
           if (b === UART_MAGIC_1) this.state = 1;
           break;
         case 1: // Wait MAGIC 2 (0x55)
-          if (b === UART_MAGIC_2) this.state = 2;
-          else if (b !== UART_MAGIC_1) this.state = 0;
-          break;
-        case 2: // Flag byte
-          this.rxFlag = b;
-          this.state = 3;
-          break;
-        case 3: // Length byte
-          this.rxLen = b;
-          this.rxBuf = [];
-          if (this.rxLen > 100) {
+          if (b === UART_MAGIC_2) {
+            this.rxBuf = [];
+            this.state = 2;
+          } else if (b !== UART_MAGIC_1) {
             this.state = 0;
-          } else if (this.rxLen === 0) {
-            this.state = 5;
-          } else {
+          }
+          break;
+        case 2: // Universal Frame 9-byte fixed header
+          this.rxBuf.push(b);
+          if (this.rxBuf.length === DEOS_UNIVERSAL_HEADER_SIZE) {
+            const payloadLen = this.rxBuf[8];
+            if (payloadLen > DEOS_MAX_PAYLOAD_LEN) {
+              // Invalid length — resync immediately (check if current byte starts a new magic)
+              this.rxBuf = [];
+              this.state = b === UART_MAGIC_1 ? 1 : 0;
+            } else if (payloadLen === 0) {
+              this.expectedTotalLen = DEOS_UNIVERSAL_HEADER_SIZE;
+              this.state = 4;
+            } else {
+              this.expectedTotalLen = DEOS_UNIVERSAL_HEADER_SIZE + payloadLen;
+              this.state = 3;
+            }
+          }
+          break;
+        case 3: // Universal Frame payload bytes (N bytes)
+          this.rxBuf.push(b);
+          if (this.rxBuf.length >= this.expectedTotalLen) {
             this.state = 4;
           }
           break;
-        case 4: // Universal Frame payload bytes
-          this.rxBuf.push(b);
-          if (this.rxBuf.length >= this.rxLen) this.state = 5;
-          break;
-        case 5: // CRC low byte
+        case 4: // CRC low byte
           this.crcLo = b;
-          this.state = 6;
+          this.state = 5;
           break;
-        case 6: { // CRC high byte
+        case 5: { // CRC high byte
           const rxCrc = this.crcLo | (b << 8);
           const payloadBytes = new Uint8Array(this.rxBuf);
 
-          const crcInput = new Uint8Array(2 + this.rxLen);
-          crcInput[0] = this.rxFlag;
-          crcInput[1] = this.rxLen;
-          crcInput.set(payloadBytes, 2);
-
-          const calcZephyr = crc16ZephyrCcitt(0xFFFF, crcInput);
-          const calcFalse = crc16CcittFalse(0xFFFF, crcInput);
+          const calcFalse = crc16CcittFalse(0xFFFF, payloadBytes);
+          const calcZephyr = crc16ZephyrCcitt(0xFFFF, payloadBytes);
 
           let matchedVariant = null;
-          if (this.crcMode === 'zephyr' && calcZephyr === rxCrc) matchedVariant = 'zephyr';
-          else if (this.crcMode === 'ccitt-false' && calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+          if (this.crcMode === 'ccitt-false' && calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+          else if (this.crcMode === 'zephyr' && calcZephyr === rxCrc) matchedVariant = 'zephyr';
           else if (this.crcMode === 'auto') {
-            if (calcZephyr === rxCrc) matchedVariant = 'zephyr';
-            else if (calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+            if (calcFalse === rxCrc) matchedVariant = 'ccitt-false';
+            else if (calcZephyr === rxCrc) matchedVariant = 'zephyr';
           }
 
-          const wireBytes = new Uint8Array(4 + this.rxLen + 2);
+          const wireBytes = new Uint8Array(2 + payloadBytes.length + 2);
           wireBytes[0] = UART_MAGIC_1;
           wireBytes[1] = UART_MAGIC_2;
-          wireBytes[2] = this.rxFlag;
-          wireBytes[3] = this.rxLen;
-          wireBytes.set(payloadBytes, 4);
-          wireBytes[4 + this.rxLen] = this.crcLo;
-          wireBytes[4 + this.rxLen + 1] = b;
+          wireBytes.set(payloadBytes, 2);
+          wireBytes[2 + payloadBytes.length] = this.crcLo;
+          wireBytes[2 + payloadBytes.length + 1] = b;
 
           if (matchedVariant) {
             this.onFrame?.({
-              flag: this.rxFlag,
+              flag: 0x00,
               payloadBytes,
               wireBytes,
               crc: rxCrc,

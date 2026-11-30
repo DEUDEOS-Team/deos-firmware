@@ -38,9 +38,9 @@
         <label class="field-inline" title="CRC-16 verification algorithm">
           <span class="field-label">CRC</span>
           <select id="crc-select" aria-label="CRC verification mode">
-            <option value="auto" selected>Auto</option>
+            <option value="ccitt-false" selected>CCITT-FALSE</option>
+            <option value="auto">Auto</option>
             <option value="zephyr">Zephyr CCITT</option>
-            <option value="ccitt-false">CCITT-FALSE</option>
           </select>
         </label>
 
@@ -357,13 +357,12 @@
         <button type="button" class="btn btn-ghost" id="btn-close-wiring" aria-label="Close dialog">&times;</button>
       </header>
       <div class="modal-body">
-        <p>Connect a USB-to-UART adapter (3.3V logic) to the STM32 bridge pins configured in <code>apps/diagnosis_control_node</code>:</p>
+        <p>Plug a USB cable directly into the STM32 Nucleo <strong>User USB</strong> port (no external USB-TTL adapter needed). ST-Link USB remains dedicated to Zephyr debug logs:</p>
         <dl class="kv-dialog">
-          <div><dt>NUCLEO-H563ZI (USART6)</dt><dd><code>PG14</code> (TX &rarr; Adapter RX), <code>PG9</code> (RX &rarr; Adapter TX), <code>GND</code></dd></div>
-          <div><dt>CAN-FD (FDCAN1)</dt><dd><code>PD0</code> (RX), <code>PD1</code> (TX) &mdash; 500k nominal / 2M data (listen-only)</dd></div>
-          <div><dt>UART Speed</dt><dd><code>115200 8N1</code></dd></div>
-          <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [flag] [len] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
-          <div><dt>CRC Auto Mode</dt><dd>Validates both Zephyr <code>crc16_ccitt</code> (reflected) and <code>crc16_itu_t</code> / CCITT-FALSE automatically.</dd></div>
+          <div><dt>Host Bridge (User USB)</dt><dd>USB CDC ACM (<code>zephyr_udc0</code> / <code>PA11-PA12</code>) on NUCLEO-H563ZI &amp; NUCLEO-H7A3ZI-Q</dd></div>
+          <div><dt>CAN-FD (FDCAN1)</dt><dd><code>PD0</code> (RX), <code>PD1</code> (TX) &mdash; 500k nominal / 2M data (bidirectional active mode)</dd></div>
+          <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
+          <div><dt>CRC-16</dt><dd>CRC-16/CCITT-FALSE (<code>crc16_itu_t(0xFFFF, universal_frame, 9+N)</code>, little-endian).</dd></div>
         </dl>
         <p class="muted-text">Note: Web Serial requires Chrome or Edge served from <code>http://localhost</code> (e.g. <code>python3 -m http.server 8080</code>).</p>
       </div>

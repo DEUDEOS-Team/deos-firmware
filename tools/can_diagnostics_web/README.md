@@ -5,9 +5,7 @@ Uses the **Web Serial API** directly in Chrome/Edge—no Python dependencies, no
 
 ## Quick Start
 
-1. Flash `apps/diagnosis_control_node` onto your STM32 Nucleo board and connect a 3.3V USB-to-UART adapter to the `bridge-uart` pins:
-   - **NUCLEO-H563ZI (`USART6`):** `PG14` (TX → Adapter RX), `PG9` (RX → Adapter TX), `GND`
-   - **Baudrate:** `115200 8N1`
+1. Flash `apps/diagnosis_control_node` onto your STM32 Nucleo board and plug a USB cable directly into the board's **User USB** port (CDC ACM — no external USB-TTL adapter needed; ST-Link USB stays dedicated to Zephyr `LOG_*` debug output).
 2. Serve this folder over `localhost` (required by Web Serial):
    ```bash
    cd tools/can_diagnostics_web
@@ -21,5 +19,5 @@ Uses the **Web Serial API** directly in Chrome/Edge—no Python dependencies, no
 - **Live Telemetry:** Auto-discovered node cards + decoded BMS, Traction, Steering, Brake, IMU, Lighting, and Calibration readouts.
 - **Packet Sniffer:** Filterable live stream by Node, Service, Class, or text search, with a click-to-inspect panel showing header fields, decoded payload values, hex dump, and UART CRC-16 wire bytes.
 - **Faults Monitor:** Dedicated table of decoded DEOS diagnostic fault frames with severity and state badges.
-- **Auto CRC-16 Verification:** Automatically validates both Zephyr's reflected `crc16_ccitt` (used in `diagnosis_control_node`) and `crc16_itu_t` / CCITT-FALSE (used in `main_node` / `listener_only.py`).
+- **CRC-16/CCITT-FALSE Verification:** Validates `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` using `crc16_itu_t(0xFFFF, universal_frame, 9+N)` (little-endian), validating `payload_len <= 60` before reading payload bytes.
 - **CSV Export:** Download captured frames for offline inspection.
