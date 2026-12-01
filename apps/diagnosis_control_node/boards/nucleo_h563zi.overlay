@@ -1,0 +1,29 @@
+/*
+ * Board-specific overlay for NUCLEO-H563ZI (STM32H5)
+ *
+ * CAN-FD (FDCAN1) Physical Pin Mapping:
+ *   RX: PD0
+ *   TX: PD1
+ *
+ * Host Bridge: User USB (CDC ACM on zephyr_udc0 / PA11-PA12)
+ * Debug Console: ST-Link VCP (USART3, board default)
+ */
+/ {
+	aliases {
+		bridge-uart = &cdc_acm_uart0;
+	};
+};
+
+&fdcan1 {
+	pinctrl-0 = <&fdcan1_rx_pd0 &fdcan1_tx_pd1>;
+	pinctrl-names = "default";
+};
+
+&zephyr_udc0 {
+	status = "okay";
+
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "DEOS Bridge CDC-ACM";
+	};
+};

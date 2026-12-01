@@ -50,6 +50,7 @@ apps/                       independently built Zephyr applications
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
   steering/                 skeleton/incomplete application
   brake/                    placeholder directory; no buildable application at snapshot
+  diagnosis_control_node/   bidirectional CAN-FD <-> User USB CDC ACM diagnostic bridge node
   dummy_can/                CAN diagnostic/test node
   dummy_uart/               UART/frame test application
   lora_transmitter/         standalone LoRa transport test application
@@ -58,6 +59,7 @@ lib/                        read-only submodules
   deos_core/                Zephyr runtime: dispatch, router, subscriptions, faults, node contexts
   deos_protocol/            portable C99 message/frame/codec/registry layer
   deos_transport_can/       Zephyr asynchronous CAN-FD transport and 29-bit CAN codec
+tools/can_diagnostics_web/  browser-based Web Serial CAN-FD diagnostic dashboard and sniffer
 tools/lora_test_suite/      GROUND_CONTROL-side Python protocol/test tools
 tools/lora_config/          Ebyte radio configuration only
 docs/                       separate documentation submodule
@@ -264,6 +266,19 @@ language: C++17
 ```
 
 Uses node-specific handlers and `deos_send_from_node` to represent each hosted BMS. Preserve independent requester/state tracking per BMS.
+
+### diagnosis_control_node
+
+```yaml
+mode: bidirectional CAN-FD <-> User USB CDC ACM bridge (active CAN_MODE_FD)
+transport: direct Zephyr CAN API + deos_can_codec + non-blocking interrupt-driven USB CDC ACM (ring_buf, no deos_core runtime)
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
+bridge_uart: cdc_acm_uart0 on zephyr_udc0 (alias bridge-uart); ST-Link USART3 kept for Zephyr LOG_* console
+wire_format: "[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi] with crc16_itu_t(0xFFFF, ...)"
+web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard)
+```
+
+Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`.
 
 ### incomplete_or_test_apps
 
