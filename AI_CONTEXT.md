@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 670da617c1cd35b671ae5430a7cb7b1729160fa0
+  firmware: 66fcc89741288cadb11ed9b08672585a311cfd86
   docs: acf2749d33dfb60a79a62a783120e8f9780ac535
   deos_core: dbb2f1e44723aff4dd4dba6aa4d4f910edc0bd73
   deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
@@ -238,7 +238,9 @@ state_authority: MainApp via deos_state callbacks (Latched SAFE/FAULT, ROS_BRIDG
 critical_watchdog_nodes: [BMS_MAIN, BMS_AUX, TRACTION, BRAKE, STEERING]
 ```
 
-Registered application handlers include heartbeat and lighting commands/status request (`GET_STATE` and `SET_STATE` are handled centrally by `deos_state`). Core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Releasing E-STOP clears active E-STOP fault state only; system remains in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `NetworkMonitor::update_heartbeat` escalates `MAIN_STM32` to `FAULT`/`SAFE` if any critical node reports `FAULT`/`SAFE` (split-brain guard). LED shared state is mutex-protected.
+Registered application handlers include lighting commands/status request (`GET_STATE` and `SET_STATE` are handled centrally by `deos_state`), while `NetworkMonitor::init` registers its own handlers for `SYSTEM_HEARTBEAT` (`NETWORK`), `SYSTEM_GET_STATE` (`RESPONSE`), and `SYSTEM_SUBSCRIBE` (`RESPONSE`). Core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` exclusively for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Releasing E-STOP clears active E-STOP fault state only; system remains in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `SAFE` is strictly operator/E-STOP controlled; software/communication failures escalate only to `FAULT`.
+
+`MainApp`'s own boot transition (`INIT -> STANDBY`) is local-only (not broadcast) so endpoints in `INIT` complete their own hardware self-tests undisturbed. `NetworkMonitor` manages each critical node via a mutex-protected state machine (`DISCOVERING`, `SUBSCRIBING`, `ONLINE`, `RECOVERING`): in `STANDBY`, unsubscribed nodes are probed via `GET_STATE` every 500 ms/node (staggered); `SUBSCRIBE(HEARTBEAT)` is requested only once a node reports `STANDBY` (or immediately upon an unsolicited `STANDBY` heartbeat); `ONLINE` requires an explicit `SUBSCRIBE RESPONSE (DEOS_RESULT_SUCCESS)` ACK. `MainApp`'s `main_state_validate_cb` rejects `STANDBY -> READY` unless all 5 critical nodes are `ONLINE` with fresh heartbeats and in `STANDBY`. If an `ONLINE` node misses heartbeats for >2500 ms, `NetworkMonitor` enters a 1000 ms `RECOVERING` window with 250 ms `GET_STATE` probes to self-recover (re-subscribing and multi-hop aligning state if healthy); if recovery fails after 1000 ms, it raises `DEOS_FAULT_COMMUNICATION_TIMEOUT (CRITICAL)`, transitioning all nodes to `FAULT` until an operator clears faults and sets `STANDBY`. Any node reporting `FAULT` also escalates `MAIN_STM32` to `FAULT`. LED shared state is mutex-protected.
 
 The hosted IMU registers a SENSORS/IMU_DATA REQUEST handler (subtracting NVS-persisted static biases) and `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` via `deos_cal`. `CalibrationManager` orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with E-STOP abort protection; `MainApp::set_state` only permits `CALIBRATING` from `STANDBY` while E-STOP is inactive.
 
@@ -252,7 +254,7 @@ board_reference: nucleo_h563zi
 handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TRACTION_SET_TARGET_SPEED, TRACTION_SET_GEAR, TRACTION_SET_TORQUE_LIMIT, TRACTION_GET_STATUS, LIGHTING_STATUS]
 ```
 
-`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, simulated telemetry, command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
+`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, simulated telemetry, command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, one-shot `deos_send_heartbeat(DEOS_STATE_STANDBY)` boot announcement after local `INIT -> STANDBY`, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
 
 ### bms_gateway
 

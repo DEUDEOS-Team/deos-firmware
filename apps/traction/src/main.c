@@ -622,8 +622,9 @@ int main(void)
 
     LOG_INF("DEOS Traction node is fully RUNNING on CAN-FD bus.");
 
-    /* Transition INIT -> STANDBY once boot & NVS loading complete */
+    /* Transition INIT -> STANDBY once boot & NVS loading complete, then announce STANDBY on CAN */
     deos_state_set(DEOS_STATE_STANDBY);
+    deos_send_heartbeat(DEOS_STATE_STANDBY);
 
     /* 6. Main Loop (Runs at 20 ms for smooth LED state transitions) */
     uint32_t ms_counter = 0;

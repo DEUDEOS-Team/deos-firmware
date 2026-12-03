@@ -32,20 +32,6 @@ static const char* state_to_str(deos_state_t s) {
 }
 
 extern "C" {
-    int heartbeat_rx_callback(const deos_message_t *msg, void *user_data) {
-        ARG_UNUSED(user_data);
-        MainApp& app = MainApp::getInstance();
-        
-        deos_state_t reported_state = DEOS_STATE_UNKNOWN;
-        if (msg->payload_len == sizeof(struct deos_heartbeat_payload)) {
-            const struct deos_heartbeat_payload *pl = (const struct deos_heartbeat_payload *)msg->payload;
-            reported_state = (deos_state_t)pl->current_state;
-        }
-        
-        app.network_monitor.update_heartbeat(app, msg->source, reported_state);
-        return 0;
-    }
-
     static int main_state_validate_cb(deos_state_t current_state,
                                       deos_state_t requested_state,
                                       deos_node_id_t requester,
@@ -75,6 +61,14 @@ extern "C" {
             return -EACCES;
         }
 
+        /* Arming gate: all critical nodes must be subscribed (ONLINE) and in STANDBY */
+        if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
+            if (!app->network_monitor.are_all_critical_nodes_ready()) {
+                LOG_WRN("STANDBY -> READY rejected: critical nodes not all online in STANDBY");
+                return -EACCES;
+            }
+        }
+
         return 0;
     }
 
@@ -83,7 +77,6 @@ extern "C" {
                                      deos_node_id_t requester,
                                      bool from_global_broadcast,
                                      void *ctx) {
-        ARG_UNUSED(old_state);
         ARG_UNUSED(requester);
         MainApp *app = static_cast<MainApp *>(ctx);
         if (!app) {
@@ -94,8 +87,14 @@ extern "C" {
         app->led_controller.update(new_state, k_uptime_get_32());
         LOG_INF("System State changed to: %s", state_to_str(new_state));
 
-        /* Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it) */
-        if (!from_global_broadcast) {
+        /*
+         * Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it).
+         * Also do NOT broadcast Main's own local INIT -> STANDBY boot completion, so endpoints
+         * still running their own hardware self-tests in INIT are never forced into STANDBY.
+         */
+        const bool is_local_boot_standby =
+            (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
+        if (!from_global_broadcast && !is_local_boot_standby) {
             deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
                                     ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
             uint8_t state_byte = (uint8_t)new_state;
@@ -191,8 +190,8 @@ int MainApp::init() {
         LOG_WRN("DEOS NVS storage init returned %d (calibration persistence degraded)", storage_rc);
     }
     
-    /* DEOS çekirdeğine Heartbeat paketlerini nereye düşüreceğini söylüyoruz */
-    deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, heartbeat_rx_callback, NULL);
+    /* Ağ izleyici (Heartbeat, GET_STATE/SUBSCRIBE ACK, 500 ms keşif ve 2 aşamalı watchdog) */
+    network_monitor.init(*this);
 
     /* Merkezi durum makinesi: yetkili kaynaklar ve güvenlik kancaları */
     deos_state_allow_source(DEOS_NODE_GROUND_CONTROL);
@@ -233,8 +232,8 @@ void MainApp::run() {
 
     LOG_INF("Main System Controller (Brain) loop started.");
 
-    /* Kritik düğümlerin (BMS Main, BMS Aux, Traction, Brake, Steering) Heartbeat akışına abone ol */
-    network_monitor.subscribe_heartbeats();
+    /* INIT aşamasında kritik düğümlerin ilk durum yoklamasını başlat (abone olamayanlar STANDBY'da 500 ms'de bir taranır) */
+    network_monitor.begin_boot_discovery();
 
     bool last_estop_state = safety_manager.is_estop_triggered();
     if (last_estop_state) {
@@ -265,8 +264,8 @@ void MainApp::run() {
         /* --- CALIBRATION ENGINE TICK (O(1) lockless no-op when idle) --- */
         deos_cal_tick();
 
-        /* --- NETWORK (NODE) WATCHDOG --- */
-        network_monitor.check_watchdog(*this);
+        /* --- NETWORK MONITOR (500 ms keşif + 2 aşamalı watchdog / kurtarma) --- */
+        network_monitor.tick();
 
         /* --- STATE MACHINE (DURUM MAKİNESİ) Görselleri --- */
         led_controller.update(get_state(), ms_counter);
