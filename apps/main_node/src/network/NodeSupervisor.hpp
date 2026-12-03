@@ -80,7 +80,7 @@ private:
     static void send_heartbeat_subscribe(deos_node_id_t node_id);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
-    static constexpr int64_t kAutonomyTimeoutMs = 1000;
+    static constexpr int64_t kAutonomyTimeoutMs = 500;
 
     mutable struct k_mutex lock_;
     EcuSession sessions_[kCriticalNodeCount];

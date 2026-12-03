@@ -16,7 +16,7 @@ public:
         DISCOVERING = 0, /* Not subscribed; polled via GET_STATE in STANDBY */
         SUBSCRIBING,     /* SUBSCRIBE(HEARTBEAT) sent; awaiting RESPONSE ACK */
         SUBSCRIBED,      /* SUBSCRIBE ACK confirmed; monitored by heartbeat watchdog */
-        RECOVERING,      /* Heartbeat missed (>2500 ms); 1000 ms self-recovery window */
+        RECOVERING,      /* Heartbeat missed (>750 ms); 1000 ms self-recovery window */
     };
 
     struct Snapshot {
@@ -46,11 +46,11 @@ public:
         RAISE_CRITICAL_TIMEOUT_FAULT,
     };
 
-    static constexpr uint16_t kHeartbeatIntervalMs     = 1000U;
+    static constexpr uint16_t kHeartbeatIntervalMs     = 250U;
     static constexpr int64_t  kDiscoveryPollMs         = 500;
-    static constexpr int64_t  kSubscribeAckTimeoutMs   = 500;
+    static constexpr int64_t  kSubscribeAckTimeoutMs   = 250;
     static constexpr int64_t  kSubscribeMinRetryMs     = 200;
-    static constexpr int64_t  kWatchdogTimeoutMs       = 2500;
+    static constexpr int64_t  kWatchdogTimeoutMs       = 750;
     static constexpr int64_t  kRecoveryWindowMs        = 1000;
     static constexpr int64_t  kRecoveryProbeIntervalMs = 250;
 

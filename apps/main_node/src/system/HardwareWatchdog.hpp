@@ -37,7 +37,7 @@ public:
     void feed();
 
 private:
-    static constexpr uint32_t kTimeoutMs = 2000U;
+    static constexpr uint32_t kTimeoutMs = 500U;
 
     const struct device *wdt_dev_ = nullptr;
     int channel_id_ = -1;
