@@ -1,0 +1,59 @@
+/*
+ * Board-specific overlay for NUCLEO-H563ZI (STM32H5) - Steering ECU (ZYT52)
+ *
+ * CAN-FD (FDCAN1):
+ *   RX: PD0
+ *   TX: PD1
+ *
+ * ZYT52 Motor Quadrature Encoder (TIM1 QDEC, Arduino R3 D6/D5):
+ *   CH1 (Enc A): PE9  (D6)
+ *   CH2 (Enc B): PE11 (D5)
+ *
+ * Center-Zero Hall Effect Sensor (GPIO Input, Arduino R3 D4):
+ *   HALL_ZERO:   PE14 (D4, active-high == 1 when magnet passes 0 deg)
+ *
+ * Status LEDs:
+ *   led0 -> green_led_1  (LD1, PB0)
+ *   led1 -> yellow_led_1 (LD2, PF4)
+ *   led2 -> red_led_1    (LD3, PG4)
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	aliases {
+		led2 = &red_led_1;
+		hall-zero = &steering_hall_zero;
+		steering-encoder = &qdec1;
+	};
+
+	steering_sensors {
+		compatible = "gpio-keys";
+
+		steering_hall_zero: hall_zero {
+			gpios = <&gpioe 14 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+			label = "Steering Zero Hall Sensor";
+		};
+	};
+};
+
+&fdcan1 {
+	pinctrl-0 = <&fdcan1_rx_pd0 &fdcan1_tx_pd1>;
+	pinctrl-names = "default";
+};
+
+&timers1 {
+	status = "okay";
+	st,prescaler = <0>;
+
+	qdec1: qdec {
+		compatible = "st,stm32-qdec";
+		status = "okay";
+		pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch2_pe11>;
+		pinctrl-names = "default";
+		st,encoder-mode = <0x3>;
+		st,input-filter-level = <4>;
+		/* Quadrature counts per motor revolution (update for your ZYT52 encoder PPR * 4) */
+		st,counts-per-revolution = <400>;
+	};
+};
