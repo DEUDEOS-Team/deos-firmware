@@ -8,13 +8,13 @@ public:
     static EthTextual& getInstance();
 
     int init() override;
-    int send(const deos_message_t* msg) override;
+    int start() override;
+    int send(const deos_message_t *msg) override;
 
 private:
     EthTextual();
     ~EthTextual() = default;
 
-    // Non-copyable
     EthTextual(const EthTextual&) = delete;
     EthTextual& operator=(const EthTextual&) = delete;
 
@@ -25,7 +25,11 @@ private:
     static void server_thread_entry(void *p1, void *p2, void *p3);
     static int tx_callback(const deos_message_t *msg);
 
-    int m_active_client_sock;
+    bool m_initialized = false;
+    bool m_started = false;
+    int m_active_client_sock = -1;
+    mutable struct k_mutex m_sock_lock;
+
     struct k_msgq m_tx_q;
-    char m_tx_q_buffer[16 * sizeof(deos_message_t)]; // TEXTUAL_TX_QUEUE_SIZE = 16
+    char m_tx_q_buffer[16 * sizeof(deos_message_t)];
 };

@@ -178,7 +178,7 @@ Rules:
 
 ## ROUTING_MODEL
 
-`main_node` is the only current router. Its policy in `apps/main_node/src/MainApp.cpp` maps:
+`main_node` is the only current router. Its policy in `apps/main_node/src/transport/TransportManager.cpp` maps:
 
 ```yaml
 MAIN_STM32, IMU: LOCAL
@@ -212,16 +212,17 @@ Broadcast intent:
 
 - Application-owned transport: `apps/main_node/src/transport/uart_lora.cpp`.
 - STM32 UART: 115200 baud. Radio air rate: 2.4 kbps.
-- RX IRQ writes a ring buffer and gives a semaphore; worker thread parses immediately. Do not add polling sleeps.
-- TX callback queues to a dedicated TX thread with `K_NO_WAIT`.
-- Outer radio framing uses magic `AA 55`, flags, length, universal DEOS frame, CRC16-CCITT. Inspect the implementation and Python tools before changing framing.
+- Two-phase `ITransport`: `init()` configures UART/GPIO and registers router TX callback; `start()` enables IRQ and spawns named `lora_tx`/`lora_rx` threads.
+- RX IRQ drains FIFO in 32-byte chunks into ring buffer, signals `m_rx_sem` once per ISR, and defers overflow (`DEOS_FAULT_LORA_RX_BUFFER_OVERFLOW`) and UART error logging to `rx_thread` via atomics (never logs in ISR).
+- TX callback and LoRa ACK responses both enqueue onto `m_tx_q` with `K_NO_WAIT`; `tx_thread` is the sole UART writer (no lock contention with `rx_thread`).
+- Outer radio framing uses magic `AA 55`, flags, length, universal DEOS frame, CRC16-CCITT via `crc16_itu_t(0xFFFF, ...)`. Inspect the implementation and Python tools before changing framing.
 - `tools/lora_config/` configures Ebyte hardware; it is not the protocol test suite.
 
 ### ETHERNET
 
-- Textual TCP: `apps/main_node/src/transport/eth_textual.cpp`, routed to `DIAG_TOOL`.
-- ROS UDP: `apps/main_node/src/transport/eth_ros_bridge.cpp`, routed to `ROS_BRIDGE`. Main STM32 binds UDP port `5001` and uses `192.168.1.20:5001` as its fixed peer for sending and receiving.
-- Both use dedicated TX queues/threads. Preserve nonblocking router callbacks.
+- Textual TCP: `apps/main_node/src/transport/eth_textual.cpp`, routed to `DIAG_TOOL`. Two-phase `ITransport` (`eth_txt_tx`/`eth_txt_srv`), 128-byte buffered RX reads, mutex-protected socket with single-owner close (`server_thread`).
+- ROS UDP: `apps/main_node/src/transport/eth_ros_bridge.cpp`, routed to `ROS_BRIDGE`. Two-phase `ITransport` (`eth_ros_tx`/`eth_ros_rx`). Main STM32 binds UDP port `5001` and uses `192.168.1.20:5001` as its fixed peer for sending and receiving.
+- Both use dedicated TX queues/threads and are registered by `TransportManager::init_all()` before CAN-FD starts, eliminating boot-time router registration races. Preserve nonblocking router callbacks.
 
 ## APPLICATION_SNAPSHOTS
 
@@ -238,11 +239,11 @@ state_authority: MainApp via deos_state callbacks (Latched SAFE/FAULT, ROS_BRIDG
 critical_watchdog_nodes: [BMS_MAIN, BMS_AUX, TRACTION, BRAKE, STEERING]
 ```
 
-Registered application handlers include lighting commands/status request (`GET_STATE` and `SET_STATE` are handled centrally by `deos_state`), while `NetworkMonitor::init` registers its own handlers for `SYSTEM_HEARTBEAT` (`NETWORK`), `SYSTEM_GET_STATE` (`RESPONSE`), and `SYSTEM_SUBSCRIBE` (`RESPONSE`). Core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` exclusively for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Releasing E-STOP clears active E-STOP fault state only; system remains in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `SAFE` is strictly operator/E-STOP controlled; software/communication failures escalate only to `FAULT`.
+Registered application handlers are owned by their respective subsystems: `LightingController::register_handlers()` owns `DEOS_SERVICE_LIGHTING` (`TURN_ON`/`TURN_OFF`/`GET_STATUS`, supporting all states including `CALIBRATING`), while `NetworkMonitor::init()` owns `SYSTEM_HEARTBEAT` (`NETWORK`), `SYSTEM_GET_STATE` (`RESPONSE`), and `SYSTEM_SUBSCRIBE` (`RESPONSE`). `GET_STATE` and `SET_STATE` are handled centrally by `deos_state`; core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` exclusively for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Releasing E-STOP clears active E-STOP fault state only; system remains in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `SAFE` is strictly operator/E-STOP controlled; software/communication failures escalate only to `FAULT`. `SafetyManager` monitors E-STOP via GPIO EXTI interrupt (instant `<1 ms` wake of the main supervisor loop) and manages the STM32 hardware `IWDG` (2000 ms timeout) + boot `hwinfo` reset-cause check (`DEOS_FAULT_WATCHDOG_RESET`).
 
-`MainApp`'s own boot transition (`INIT -> STANDBY`) is local-only (not broadcast) so endpoints in `INIT` complete their own hardware self-tests undisturbed. `MainApp` keeps its subsystem instances private behind intent-revealing methods (`is_estop_triggered()`, `are_all_critical_nodes_ready()`, etc.). `NetworkMonitor` (decoupled from `MainApp`, using `deos_state` directly) manages each critical node via an encapsulated `MonitoredNode` state machine (`DISCOVERING`, `SUBSCRIBING`, `SUBSCRIBED`, `RECOVERING`) under a mutex with lock-free deferred TX: in `STANDBY`, unsubscribed nodes are probed via `GET_STATE` every 500 ms/node (staggered); `SUBSCRIBE(HEARTBEAT)` is requested only once a node reports `STANDBY` (or immediately upon an unsolicited `STANDBY` heartbeat); `SUBSCRIBED` requires an explicit `SUBSCRIBE RESPONSE (DEOS_RESULT_SUCCESS)` ACK. `MainApp::validate_state_transition` rejects `STANDBY -> READY` unless all 5 critical nodes are `SUBSCRIBED` with fresh heartbeats and in `STANDBY`. If a `SUBSCRIBED` node misses heartbeats for >2500 ms, `NetworkMonitor` enters a 1000 ms `RECOVERING` window with 250 ms `GET_STATE` probes to self-recover (re-subscribing and multi-hop aligning state if healthy); if recovery fails after 1000 ms, it raises `DEOS_FAULT_COMMUNICATION_TIMEOUT (CRITICAL)`, transitioning all nodes to `FAULT` until an operator clears faults and sets `STANDBY`. Any node reporting `FAULT` also escalates `MAIN_STM32` to `FAULT`. LED shared state is mutex-protected.
+`MainApp`'s own boot transition (`INIT -> STANDBY`) is local-only (not broadcast) so endpoints in `INIT` complete their own hardware self-tests undisturbed. `MainApp` keeps all subsystem instances (`NetworkMonitor`, `LightingController`, `SafetyManager`, `CalibrationManager`, `TransportManager`) private behind intent-revealing methods (`is_estop_triggered()`, `are_all_critical_nodes_ready()`, etc.). `TransportManager` owns the routing policy and performs two-phase transport startup (registering Ethernet and LoRa TX callbacks before CAN-FD starts, then launching worker threads after `deos_start()`). `NetworkMonitor` (decoupled from `MainApp`, using `deos_state` directly) manages each critical node via an encapsulated `MonitoredNode` state machine (`DISCOVERING`, `SUBSCRIBING`, `SUBSCRIBED`, `RECOVERING`) under a mutex with lock-free deferred TX: in `STANDBY`, unsubscribed nodes are probed via `GET_STATE` every 500 ms/node (staggered); `SUBSCRIBE(HEARTBEAT)` is requested only once a node reports `STANDBY` (or immediately upon an unsolicited `STANDBY` heartbeat); `SUBSCRIBED` requires an explicit `SUBSCRIBE RESPONSE (DEOS_RESULT_SUCCESS)` ACK. `MainApp::validate_state_transition` rejects `STANDBY -> READY` unless all 5 critical nodes are `SUBSCRIBED` with fresh heartbeats and in `STANDBY`. If a `SUBSCRIBED` node misses heartbeats for >2500 ms, `NetworkMonitor` enters a 1000 ms `RECOVERING` window with 250 ms `GET_STATE` probes to self-recover (re-subscribing and multi-hop aligning state if healthy); if recovery fails after 1000 ms, it raises `DEOS_FAULT_COMMUNICATION_TIMEOUT (CRITICAL)`, transitioning all nodes to `FAULT` until an operator clears faults and sets `STANDBY`. Any node reporting `FAULT` also escalates `MAIN_STM32` to `FAULT`. Exterior lighting shared state (`LightingController`) is mutex-protected.
 
-The hosted IMU registers a SENSORS/IMU_DATA REQUEST handler (subtracting NVS-persisted static biases) and `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` via `deos_cal`. `CalibrationManager` orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with E-STOP abort protection; `MainApp::set_state` only permits `CALIBRATING` from `STANDBY` while E-STOP is inactive.
+The hosted IMU (`ImuSensor`, decoupled from `MainApp`, mutex-protected `active_cal_`) registers a SENSORS/IMU_DATA REQUEST handler (subtracting NVS-persisted static biases) and `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` via `deos_cal`. `CalibrationManager` (decoupled from `MainApp`, taking `const SafetyManager &`, mutex-protected RX/main state) orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with E-STOP abort protection; `MainApp::validate_state_transition` rejects arming/calibration while E-STOP is active.
 
 ### traction
 

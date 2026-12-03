@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deos/deos_cal.h>
+#include <zephyr/kernel.h>
 #include <stdint.h>
 
 class ImuSensor {
@@ -20,7 +21,7 @@ public:
     void read_compensated_sample(struct deos_sensor_imu_payload &out) const;
 
 private:
-    ImuSensor() = default;
+    ImuSensor();
 
     static void read_raw_sample(struct deos_sensor_imu_payload &out);
     static int cal_start_cb(const struct deos_calibration_start_payload *req,
@@ -31,6 +32,7 @@ private:
     static int cal_save_cb(void *ctx);
     static int cal_clear_cb(void *ctx);
 
+    mutable struct k_mutex cal_lock_{};
     CalData active_cal_ = {};
     CalData pending_cal_ = {};
 

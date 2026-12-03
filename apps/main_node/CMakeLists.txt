@@ -13,12 +13,13 @@ project(deos_firmware)
 target_sources(app PRIVATE
     src/main.cpp
     src/MainApp.cpp
-    src/io/LedController.cpp
+    src/io/LightingController.cpp
     src/io/SafetyManager.cpp
     src/io/ImuSensor.cpp
     src/network/MonitoredNode.cpp
     src/network/NetworkMonitor.cpp
     src/calibration/CalibrationManager.cpp
+    src/transport/TransportManager.cpp
     src/transport/eth_textual.cpp
     src/transport/eth_ros_bridge.cpp
     src/transport/uart_lora.cpp
