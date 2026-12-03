@@ -51,4 +51,10 @@ private:
     bool req_turn_left_ = false;
     bool req_turn_right_ = false;
     bool req_hazard_ = false;
+
+    /* Output dirty-check cache to avoid redundant GPIO writes every 10 ms tick */
+    bool outputs_synced_ = false;
+    bool last_right_on_ = false;
+    bool last_left_on_ = false;
+    bool last_brake_on_ = false;
 };

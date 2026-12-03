@@ -38,6 +38,13 @@ static void main_state_change_cb(deos_state_t old_state,
     }
     app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
 }
+
+static void autonomy_rx_activity_cb(int64_t now_ms, void *ctx) {
+    auto *sup = static_cast<NodeSupervisor *>(ctx);
+    if (sup) {
+        sup->notify_autonomy_activity(now_ms);
+    }
+}
 }
 
 int MainApp::validate_state_transition(deos_state_t current_state,
@@ -160,7 +167,7 @@ int MainApp::init() {
     calibration_manager_.init(safety_manager_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
-    ret = transport_manager_.init_all();
+    ret = transport_manager_.init_all(autonomy_rx_activity_cb, &node_supervisor_);
     if (ret != 0) {
         return ret;
     }

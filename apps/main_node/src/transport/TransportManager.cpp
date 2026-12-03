@@ -1,12 +1,75 @@
 #include "TransportManager.hpp"
-#include "eth_ros_bridge.hpp"
-#include "eth_textual.hpp"
 #include "uart_lora.hpp"
 
 #include <deos/deos_can.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_DECLARE(main_node_app);
+
+namespace {
+
+constexpr const char *kRpiPeerIpv4     = "192.168.1.20";
+constexpr uint16_t    kTextualUdpPort  = 5000U;
+constexpr uint16_t    kRosBridgeUdpPort = 5001U;
+constexpr size_t      kEthStackSize    = 2048U;
+
+K_KERNEL_STACK_DEFINE(eth_txt_tx_stack, kEthStackSize);
+K_KERNEL_STACK_DEFINE(eth_txt_rx_stack, kEthStackSize);
+K_KERNEL_STACK_DEFINE(eth_ros_tx_stack, kEthStackSize);
+K_KERNEL_STACK_DEFINE(eth_ros_rx_stack, kEthStackSize);
+
+} // namespace
+
+TransportManager *TransportManager::s_instance_ = nullptr;
+
+TransportManager::TransportManager()
+    : eth_textual_(EthUdpTransport::Config{
+          .transport_id = DEOS_TRANSPORT_ETH_TEXTUAL,
+          .router_tx_trampoline = eth_textual_tx_cb,
+          .label = "Textual",
+          .tx_thread_name = "eth_txt_tx",
+          .rx_thread_name = "eth_txt_rx",
+          .peer_ipv4 = kRpiPeerIpv4,
+          .port = kTextualUdpPort,
+          .tx_stack = eth_txt_tx_stack,
+          .tx_stack_size = K_KERNEL_STACK_SIZEOF(eth_txt_tx_stack),
+          .rx_stack = eth_txt_rx_stack,
+          .rx_stack_size = K_KERNEL_STACK_SIZEOF(eth_txt_rx_stack),
+          .on_valid_rx_cb = nullptr,
+          .on_valid_rx_ctx = nullptr,
+      }),
+      eth_ros_bridge_(EthUdpTransport::Config{
+          .transport_id = DEOS_TRANSPORT_ETH_ROS_BRIDGE,
+          .router_tx_trampoline = eth_ros_bridge_tx_cb,
+          .label = "ROS Bridge",
+          .tx_thread_name = "eth_ros_tx",
+          .rx_thread_name = "eth_ros_rx",
+          .peer_ipv4 = kRpiPeerIpv4,
+          .port = kRosBridgeUdpPort,
+          .tx_stack = eth_ros_tx_stack,
+          .tx_stack_size = K_KERNEL_STACK_SIZEOF(eth_ros_tx_stack),
+          .rx_stack = eth_ros_rx_stack,
+          .rx_stack_size = K_KERNEL_STACK_SIZEOF(eth_ros_rx_stack),
+          .on_valid_rx_cb = ros_bridge_rx_cb,
+          .on_valid_rx_ctx = this,
+      }) {
+    s_instance_ = this;
+}
+
+int TransportManager::eth_textual_tx_cb(const deos_message_t *msg) {
+    return s_instance_ ? s_instance_->eth_textual_.send(msg) : -ENODEV;
+}
+
+int TransportManager::eth_ros_bridge_tx_cb(const deos_message_t *msg) {
+    return s_instance_ ? s_instance_->eth_ros_bridge_.send(msg) : -ENODEV;
+}
+
+void TransportManager::ros_bridge_rx_cb(int64_t now_ms, void *ctx) {
+    auto *self = static_cast<TransportManager *>(ctx);
+    if (self && self->autonomy_rx_cb_) {
+        self->autonomy_rx_cb_(now_ms, self->autonomy_rx_ctx_);
+    }
+}
 
 deos_transport_t TransportManager::routing_policy(deos_node_id_t destination) {
     if (destination == DEOS_NODE_MAIN_STM32 || destination == DEOS_NODE_IMU) {
@@ -27,19 +90,23 @@ deos_transport_t TransportManager::routing_policy(deos_node_id_t destination) {
     return DEOS_TRANSPORT_UNKNOWN;
 }
 
-int TransportManager::init_all() {
+int TransportManager::init_all(AutonomyRxCallback autonomy_rx_cb, void *autonomy_rx_ctx) {
+    s_instance_ = this;
+    autonomy_rx_cb_ = autonomy_rx_cb;
+    autonomy_rx_ctx_ = autonomy_rx_ctx;
+
     deos_router_set_lookup_fn(routing_policy);
 
-    app_transports_[0] = {"ETH_TEXTUAL", &EthTextual::getInstance(), false};
-    app_transports_[1] = {"ETH_ROS_BRIDGE", &EthRosBridge::getInstance(), false};
+    app_transports_[0] = {"ETH_TEXTUAL", &eth_textual_, false};
+    app_transports_[1] = {"ETH_ROS_BRIDGE", &eth_ros_bridge_, false};
     app_transports_[2] = {"UART_LORA", &UartLora::getInstance(), false};
 
     /*
      * Phase 1A: Initialize and register all application-owned transports BEFORE starting CAN-FD.
-     * This ensures transport_tx_registry[] is completely populated before can_rx begins routing.
+     * Ensures transport_tx_registry[] is completely populated before can_rx begins routing.
      */
     for (size_t i = 0; i < kAppTransportCount; i++) {
-        int rc = app_transports_[i].transport->init();
+        const int rc = app_transports_[i].transport->init();
         if (rc == 0) {
             app_transports_[i].initialized = true;
         } else {
@@ -49,7 +116,7 @@ int TransportManager::init_all() {
     }
 
     /* Phase 1B: Initialize primary CAN-FD vehicle backbone last */
-    int can_rc = deos_can_transport_init(nullptr);
+    const int can_rc = deos_can_transport_init(nullptr);
     if (can_rc != 0) {
         LOG_ERR("Primary CAN-FD transport init failed: %d", can_rc);
         return can_rc;
@@ -63,7 +130,7 @@ void TransportManager::start_all() {
         if (!app_transports_[i].initialized) {
             continue;
         }
-        int rc = app_transports_[i].transport->start();
+        const int rc = app_transports_[i].transport->start();
         if (rc != 0) {
             LOG_ERR("Transport %s start failed: %d", app_transports_[i].name, rc);
         }

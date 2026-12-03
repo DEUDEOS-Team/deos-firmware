@@ -4,6 +4,7 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
+#include <string.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/logging/log.h>
@@ -18,7 +19,8 @@ LOG_MODULE_REGISTER(uart_lora, LOG_LEVEL_INF);
 #define LORA_RX_THREAD_STACK_SIZE 3072
 #define LORA_TX_THREAD_STACK_SIZE 2048
 #define LORA_THREAD_PRIO          5
-#define RING_BUF_SIZE             1024
+#define RX_RING_BUF_SIZE          1024
+#define TX_RING_BUF_SIZE          512
 #define ISR_CHUNK_SIZE            32
 
 /* Framing Constants */
@@ -40,9 +42,11 @@ UartLora& UartLora::getInstance() {
 }
 
 UartLora::UartLora() : m_uart_dev(DEVICE_DT_GET(DT_ALIAS(lora_uart))) {
-    ring_buf_init(&m_rx_rb, RING_BUF_SIZE, m_rx_rb_buffer);
+    ring_buf_init(&m_rx_rb, RX_RING_BUF_SIZE, m_rx_rb_buffer);
+    ring_buf_init(&m_tx_rb, TX_RING_BUF_SIZE, m_tx_rb_buffer);
     k_msgq_init(&m_tx_q, m_tx_q_buffer, sizeof(TxItem), LORA_TX_QUEUE_SIZE);
     k_sem_init(&m_rx_sem, 0, K_SEM_MAX_LIMIT);
+    k_sem_init(&m_tx_space_sem, 0, 1);
 }
 
 int UartLora::tx_callback(const deos_message_t *msg) {
@@ -80,7 +84,7 @@ void UartLora::queue_ack(uint16_t crc) {
     }
 }
 
-void UartLora::uart_rx_cb(const struct device *dev, void *user_data) {
+void UartLora::uart_isr_cb(const struct device *dev, void *user_data) {
     auto *instance = static_cast<UartLora *>(user_data);
     bool wake_rx = false;
 
@@ -99,6 +103,23 @@ void UartLora::uart_rx_cb(const struct device *dev, void *user_data) {
         }
     }
 
+    /* Non-blocking interrupt-driven UART TX drain (eliminates busy-wait uart_poll_out) */
+    if (uart_irq_tx_ready(dev)) {
+        uint8_t *tx_data = nullptr;
+        const uint32_t avail = ring_buf_get_claim(&instance->m_tx_rb, &tx_data, ISR_CHUNK_SIZE);
+        if (avail > 0U) {
+            const int sent = uart_fifo_fill(dev, tx_data, static_cast<int>(avail));
+            const uint32_t consumed = (sent > 0) ? static_cast<uint32_t>(sent) : 0U;
+            ring_buf_get_finish(&instance->m_tx_rb, consumed);
+            if (consumed > 0U) {
+                k_sem_give(&instance->m_tx_space_sem);
+            }
+        } else {
+            ring_buf_get_finish(&instance->m_tx_rb, 0U);
+            uart_irq_tx_disable(dev);
+        }
+    }
+
     /* Never log inside ISR: defer UART error reporting to rx_thread */
     const int err = uart_err_check(dev);
     if (err != 0) {
@@ -112,22 +133,39 @@ void UartLora::uart_rx_cb(const struct device *dev, void *user_data) {
 }
 
 void UartLora::send_lora_frame(uint8_t flag, const uint8_t *payload, uint8_t len) {
-    /* Sole UART TX writer (called exclusively from tx_thread — no mutex needed) */
-    const uint8_t header[4] = { LORA_MAGIC_1, LORA_MAGIC_2, flag, len };
+    /* Assemble complete frame on stack and stream via interrupt-driven TX ring buffer */
+    uint8_t wire[LORA_MAX_PAYLOAD + 6U];
+    wire[0] = LORA_MAGIC_1;
+    wire[1] = LORA_MAGIC_2;
+    wire[2] = flag;
+    wire[3] = len;
+
     uint16_t crc = crc16_itu_t(0xFFFFU, &flag, 1U);
     crc = crc16_itu_t(crc, &len, 1U);
     if (len > 0U && payload != nullptr) {
+        memcpy(&wire[4], payload, len);
         crc = crc16_itu_t(crc, payload, len);
     }
+    wire[4U + len] = static_cast<uint8_t>(crc & 0xFFU);
+    wire[5U + len] = static_cast<uint8_t>((crc >> 8) & 0xFFU);
 
-    for (size_t i = 0; i < sizeof(header); i++) {
-        uart_poll_out(m_uart_dev, header[i]);
+    const uint32_t total = static_cast<uint32_t>(len) + 6U;
+    uint32_t offset = 0U;
+
+    while (offset < total) {
+        const uint32_t written = ring_buf_put(&m_tx_rb, &wire[offset], total - offset);
+        if (written > 0U) {
+            offset += written;
+            uart_irq_tx_enable(m_uart_dev);
+        } else {
+            uart_irq_tx_enable(m_uart_dev);
+            if (k_sem_take(&m_tx_space_sem, K_MSEC(50)) != 0) {
+                LOG_WRN("LoRa UART TX ring buffer stalled, dropping remainder");
+                deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
+                break;
+            }
+        }
     }
-    for (uint8_t i = 0; i < len; i++) {
-        uart_poll_out(m_uart_dev, payload[i]);
-    }
-    uart_poll_out(m_uart_dev, static_cast<uint8_t>(crc & 0xFFU));
-    uart_poll_out(m_uart_dev, static_cast<uint8_t>((crc >> 8) & 0xFFU));
 }
 
 void UartLora::send_deos_lora(uint8_t flag, const deos_message_t *msg) {
@@ -148,7 +186,7 @@ void UartLora::tx_thread_entry(void *p1, void *p2, void *p3) {
 
 void UartLora::tx_thread() {
     TxItem item{};
-    LOG_INF("LoRa TX Thread started (decoupled ACK + fast CRC16-ITU-T)");
+    LOG_INF("LoRa TX Thread started (interrupt-driven TX + fast CRC16-ITU-T)");
 
     while (1) {
         if (k_msgq_get(&m_tx_q, &item, K_FOREVER) != 0) {
@@ -161,7 +199,7 @@ void UartLora::tx_thread() {
                 static_cast<uint8_t>((item.ack_crc >> 8) & 0xFFU),
             };
             send_lora_frame(LORA_FLAG_IS_ACK, ack_payload, sizeof(ack_payload));
-            LOG_DBG("LoRa ACK TX sent (CRC 0x%04X)", item.ack_crc);
+            LOG_DBG("LoRa ACK TX queued (CRC 0x%04X)", item.ack_crc);
         } else {
             send_deos_lora(LORA_FLAG_NONE, &item.msg);
             LOG_DBG("LoRa TX: [%s (0x%02X) -> %s (0x%02X)] Class: %s, Svc: %s, Cmd: 0x%02X, Len: %u",
@@ -313,7 +351,7 @@ int UartLora::init() {
         gpio_pin_configure_dt(&aux_pin, GPIO_INPUT);
     }
 
-    int rc = deos_router_register_transport(DEOS_TRANSPORT_UART_LORA, tx_callback);
+    const int rc = deos_router_register_transport(DEOS_TRANSPORT_UART_LORA, tx_callback);
     if (rc != 0) {
         return rc;
     }
@@ -331,7 +369,7 @@ int UartLora::start() {
         return 0;
     }
 
-    uart_irq_callback_user_data_set(m_uart_dev, uart_rx_cb, this);
+    uart_irq_callback_user_data_set(m_uart_dev, uart_isr_cb, this);
     uart_irq_rx_enable(m_uart_dev);
     uart_irq_err_enable(m_uart_dev);
 

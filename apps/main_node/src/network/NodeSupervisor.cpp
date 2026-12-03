@@ -303,12 +303,24 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     execute_event_decision(msg->source, global_state, decision);
 }
 
+void NodeSupervisor::notify_autonomy_activity(int64_t now_ms) {
+    if (deos_state_get() != DEOS_STATE_ACTIVE) {
+        return;
+    }
+
+    k_mutex_lock(&lock_, K_FOREVER);
+    autonomy_active_ = true;
+    last_autonomy_rx_ms_ = now_ms;
+    k_mutex_unlock(&lock_);
+}
+
 void NodeSupervisor::tick() {
     const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
     DeferredTickAction actions[kCriticalNodeCount];
     size_t action_count = 0;
+    bool autonomy_timed_out = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
@@ -317,7 +329,22 @@ void NodeSupervisor::tick() {
             actions[action_count++] = {act, sessions_[i].node_id()};
         }
     }
+
+    if (global_state != DEOS_STATE_ACTIVE) {
+        autonomy_active_ = false;
+        last_autonomy_rx_ms_ = 0;
+    } else if (autonomy_active_ && (now - last_autonomy_rx_ms_ > kAutonomyTimeoutMs)) {
+        autonomy_active_ = false;
+        last_autonomy_rx_ms_ = 0;
+        autonomy_timed_out = true;
+    }
     k_mutex_unlock(&lock_);
+
+    if (autonomy_timed_out) {
+        LOG_ERR("!!! AUTONOMY WATCHDOG CRITICAL FAULT !!! ROS_BRIDGE silent >%lld ms in ACTIVE -> FAULT",
+                static_cast<long long>(kAutonomyTimeoutMs));
+        deos_fault_raise(DEOS_FAULT_COMMUNICATION_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+    }
 
     for (size_t i = 0; i < action_count; i++) {
         switch (actions[i].action) {

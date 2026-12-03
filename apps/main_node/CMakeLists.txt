@@ -20,8 +20,7 @@ target_sources(app PRIVATE
     src/network/NodeSupervisor.cpp
     src/calibration/CalibrationManager.cpp
     src/transport/TransportManager.cpp
-    src/transport/eth_textual.cpp
-    src/transport/eth_ros_bridge.cpp
+    src/transport/EthUdpTransport.cpp
     src/transport/uart_lora.cpp
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c

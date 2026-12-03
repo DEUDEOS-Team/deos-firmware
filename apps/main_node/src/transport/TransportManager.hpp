@@ -1,20 +1,24 @@
 #pragma once
 
 #include "../ITransport.hpp"
+#include "EthUdpTransport.hpp"
 #include <deos/deos.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * @brief Owns the DEOS routing policy and two-phase transport lifecycle on Main STM32.
  *
- * Phase 1 (init_all): registers routing policy and all transport TX callbacks before CAN RX starts.
- * Phase 2 (start_all): starts application-owned Ethernet and LoRa worker threads after deos_start().
+ * Manages both Ethernet UDP links (Textual port 5000 & ROS Bridge port 5001) via
+ * the shared EthUdpTransport class, LoRa UART, and the CAN-FD primary backbone.
  */
 class TransportManager {
 public:
-    TransportManager() = default;
+    using AutonomyRxCallback = void (*)(int64_t now_ms, void *ctx);
 
-    int init_all();
+    TransportManager();
+
+    int init_all(AutonomyRxCallback autonomy_rx_cb = nullptr, void *autonomy_rx_ctx = nullptr);
     void start_all();
 
     static deos_transport_t routing_policy(deos_node_id_t destination);
@@ -28,5 +32,15 @@ private:
         bool initialized;
     };
 
+    static int eth_textual_tx_cb(const deos_message_t *msg);
+    static int eth_ros_bridge_tx_cb(const deos_message_t *msg);
+    static void ros_bridge_rx_cb(int64_t now_ms, void *ctx);
+
+    static TransportManager *s_instance_;
+
+    EthUdpTransport eth_textual_;
+    EthUdpTransport eth_ros_bridge_;
+    AutonomyRxCallback autonomy_rx_cb_ = nullptr;
+    void *autonomy_rx_ctx_ = nullptr;
     ManagedTransport app_transports_[kAppTransportCount] = {};
 };

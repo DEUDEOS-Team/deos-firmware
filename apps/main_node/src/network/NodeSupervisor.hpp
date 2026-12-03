@@ -38,6 +38,12 @@ public:
     void begin_boot_discovery();
 
     /**
+     * @brief Notify supervisor of valid traffic from ROS_BRIDGE (autonomy PC).
+     * Used to arm the ACTIVE-mode autonomy deadman watchdog only when autonomy is engaged.
+     */
+    void notify_autonomy_activity(int64_t now_ms);
+
+    /**
      * @brief Periodic supervisor tick (called from main loop).
      */
     void tick();
@@ -72,6 +78,10 @@ private:
     static void send_heartbeat_subscribe(deos_node_id_t node_id);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
+    static constexpr int64_t kAutonomyTimeoutMs = 1000;
+
     mutable struct k_mutex lock_;
     EcuSession sessions_[kCriticalNodeCount];
+    bool autonomy_active_ = false;
+    int64_t last_autonomy_rx_ms_ = 0;
 };

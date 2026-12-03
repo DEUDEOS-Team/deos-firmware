@@ -44,7 +44,7 @@ private:
 
     static void tx_thread_entry(void *p1, void *p2, void *p3);
     static void rx_thread_entry(void *p1, void *p2, void *p3);
-    static void uart_rx_cb(const struct device *dev, void *user_data);
+    static void uart_isr_cb(const struct device *dev, void *user_data);
     static int tx_callback(const deos_message_t *msg);
 
     const struct device *m_uart_dev;
@@ -54,10 +54,14 @@ private:
     struct ring_buf m_rx_rb;
     uint8_t m_rx_rb_buffer[1024];
 
+    struct ring_buf m_tx_rb;
+    uint8_t m_tx_rb_buffer[512];
+
     struct k_msgq m_tx_q;
     alignas(4) char m_tx_q_buffer[16 * sizeof(TxItem)];
 
     struct k_sem m_rx_sem;
+    struct k_sem m_tx_space_sem;
     atomic_t m_rx_overflow = ATOMIC_INIT(0);
     atomic_t m_uart_err = ATOMIC_INIT(0);
 };

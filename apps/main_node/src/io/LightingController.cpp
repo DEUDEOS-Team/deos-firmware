@@ -145,9 +145,19 @@ void LightingController::update(deos_state_t current_state, uint32_t ms_counter)
         break;
     }
 
-    gpio_pin_set_dt(&right_signal_out_, right_on ? 1 : 0);
-    gpio_pin_set_dt(&left_signal_out_, left_on ? 1 : 0);
-    gpio_pin_set_dt(&brake_light_out_, brake_on ? 1 : 0);
+    if (!outputs_synced_ || right_on != last_right_on_) {
+        gpio_pin_set_dt(&right_signal_out_, right_on ? 1 : 0);
+        last_right_on_ = right_on;
+    }
+    if (!outputs_synced_ || left_on != last_left_on_) {
+        gpio_pin_set_dt(&left_signal_out_, left_on ? 1 : 0);
+        last_left_on_ = left_on;
+    }
+    if (!outputs_synced_ || brake_on != last_brake_on_) {
+        gpio_pin_set_dt(&brake_light_out_, brake_on ? 1 : 0);
+        last_brake_on_ = brake_on;
+    }
+    outputs_synced_ = true;
     k_mutex_unlock(&state_lock_);
 }
 
