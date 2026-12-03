@@ -2,6 +2,7 @@
 
 #include "../ITransport.hpp"
 #include "EthUdpTransport.hpp"
+#include "uart_lora.hpp"
 #include <deos/deos.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,6 +18,8 @@ public:
     using AutonomyRxCallback = void (*)(int64_t now_ms, void *ctx);
 
     TransportManager();
+    TransportManager(const TransportManager&) = delete;
+    TransportManager& operator=(const TransportManager&) = delete;
 
     int init_all(AutonomyRxCallback autonomy_rx_cb = nullptr, void *autonomy_rx_ctx = nullptr);
     void start_all();
@@ -34,12 +37,14 @@ private:
 
     static int eth_textual_tx_cb(const deos_message_t *msg);
     static int eth_ros_bridge_tx_cb(const deos_message_t *msg);
+    static int uart_lora_tx_cb(const deos_message_t *msg);
     static void ros_bridge_rx_cb(int64_t now_ms, void *ctx);
 
     static TransportManager *s_instance_;
 
     EthUdpTransport eth_textual_;
     EthUdpTransport eth_ros_bridge_;
+    UartLora uart_lora_;
     AutonomyRxCallback autonomy_rx_cb_ = nullptr;
     void *autonomy_rx_ctx_ = nullptr;
     ManagedTransport app_transports_[kAppTransportCount] = {};

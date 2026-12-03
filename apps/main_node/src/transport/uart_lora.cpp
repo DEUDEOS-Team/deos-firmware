@@ -36,21 +36,14 @@ static K_KERNEL_STACK_DEFINE(lora_tx_stack, LORA_TX_THREAD_STACK_SIZE);
 static struct k_thread lora_rx_thread_data;
 static struct k_thread lora_tx_thread_data;
 
-UartLora& UartLora::getInstance() {
-    static UartLora instance;
-    return instance;
-}
-
-UartLora::UartLora() : m_uart_dev(DEVICE_DT_GET(DT_ALIAS(lora_uart))) {
+UartLora::UartLora(deos_transport_tx_fn_t router_tx_trampoline)
+    : m_router_tx_trampoline(router_tx_trampoline),
+      m_uart_dev(DEVICE_DT_GET(DT_ALIAS(lora_uart))) {
     ring_buf_init(&m_rx_rb, RX_RING_BUF_SIZE, m_rx_rb_buffer);
     ring_buf_init(&m_tx_rb, TX_RING_BUF_SIZE, m_tx_rb_buffer);
     k_msgq_init(&m_tx_q, m_tx_q_buffer, sizeof(TxItem), LORA_TX_QUEUE_SIZE);
     k_sem_init(&m_rx_sem, 0, K_SEM_MAX_LIMIT);
     k_sem_init(&m_tx_space_sem, 0, 1);
-}
-
-int UartLora::tx_callback(const deos_message_t *msg) {
-    return getInstance().send(msg);
 }
 
 int UartLora::send(const deos_message_t *msg) {
@@ -351,7 +344,7 @@ int UartLora::init() {
         gpio_pin_configure_dt(&aux_pin, GPIO_INPUT);
     }
 
-    const int rc = deos_router_register_transport(DEOS_TRANSPORT_UART_LORA, tx_callback);
+    const int rc = deos_router_register_transport(DEOS_TRANSPORT_UART_LORA, m_router_tx_trampoline);
     if (rc != 0) {
         return rc;
     }

@@ -25,6 +25,8 @@ public:
     static constexpr size_t kCriticalNodeCount = 5U;
 
     NodeSupervisor();
+    NodeSupervisor(const NodeSupervisor&) = delete;
+    NodeSupervisor& operator=(const NodeSupervisor&) = delete;
 
     /**
      * @brief Initialize critical ECU sessions and register DEOS RX handlers.

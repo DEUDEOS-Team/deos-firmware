@@ -26,14 +26,12 @@ static const struct {
 static constexpr uint8_t kAutoSeqCount =
     static_cast<uint8_t>(sizeof(kAutoSequence) / sizeof(kAutoSequence[0]));
 
-extern "C" {
-static int cal_response_rx_cb(const deos_message_t *msg, void *user_data) {
+int CalibrationManager::cal_response_rx_cb(const deos_message_t *msg, void *user_data) {
     auto *mgr = static_cast<CalibrationManager *>(user_data);
     if (mgr) {
         mgr->on_cal_response(msg);
     }
     return 0;
-}
 }
 
 void CalibrationManager::init(const EstopSwitch &estop) {
@@ -42,9 +40,9 @@ void CalibrationManager::init(const EstopSwitch &estop) {
 
     /* Listen for calibration responses from external CAN nodes */
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_CALIBRATION,
-                          DEOS_CMD_CAL_START, cal_response_rx_cb, this);
+                          DEOS_CMD_CAL_START, CalibrationManager::cal_response_rx_cb, this);
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_CALIBRATION,
-                          DEOS_CMD_CAL_GET_STATUS, cal_response_rx_cb, this);
+                          DEOS_CMD_CAL_GET_STATUS, CalibrationManager::cal_response_rx_cb, this);
 
     deos_cal_routine_ops_t ops = {};
     ops.routine_id        = DEOS_CAL_ROUTINE_ALL_AUTO;

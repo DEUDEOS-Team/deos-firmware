@@ -9,7 +9,11 @@
 
 class UartLora : public ITransport {
 public:
-    static UartLora& getInstance();
+    explicit UartLora(deos_transport_tx_fn_t router_tx_trampoline);
+    ~UartLora() override = default;
+
+    UartLora(const UartLora&) = delete;
+    UartLora& operator=(const UartLora&) = delete;
 
     int init() override;
     int start() override;
@@ -29,12 +33,6 @@ private:
         };
     };
 
-    UartLora();
-    ~UartLora() = default;
-
-    UartLora(const UartLora&) = delete;
-    UartLora& operator=(const UartLora&) = delete;
-
     void tx_thread();
     void rx_thread();
 
@@ -45,8 +43,8 @@ private:
     static void tx_thread_entry(void *p1, void *p2, void *p3);
     static void rx_thread_entry(void *p1, void *p2, void *p3);
     static void uart_isr_cb(const struct device *dev, void *user_data);
-    static int tx_callback(const deos_message_t *msg);
 
+    deos_transport_tx_fn_t m_router_tx_trampoline;
     const struct device *m_uart_dev;
     bool m_initialized = false;
     bool m_started = false;

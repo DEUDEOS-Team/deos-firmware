@@ -33,6 +33,8 @@ public:
     };
 
     explicit EthUdpTransport(const Config &cfg);
+    EthUdpTransport(const EthUdpTransport&) = delete;
+    EthUdpTransport& operator=(const EthUdpTransport&) = delete;
 
     int init() override;
     int start() override;

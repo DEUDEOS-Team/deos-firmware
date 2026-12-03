@@ -52,7 +52,8 @@ TransportManager::TransportManager()
           .rx_stack_size = K_KERNEL_STACK_SIZEOF(eth_ros_rx_stack),
           .on_valid_rx_cb = ros_bridge_rx_cb,
           .on_valid_rx_ctx = this,
-      }) {
+      }),
+      uart_lora_(uart_lora_tx_cb) {
     s_instance_ = this;
 }
 
@@ -62,6 +63,10 @@ int TransportManager::eth_textual_tx_cb(const deos_message_t *msg) {
 
 int TransportManager::eth_ros_bridge_tx_cb(const deos_message_t *msg) {
     return s_instance_ ? s_instance_->eth_ros_bridge_.send(msg) : -ENODEV;
+}
+
+int TransportManager::uart_lora_tx_cb(const deos_message_t *msg) {
+    return s_instance_ ? s_instance_->uart_lora_.send(msg) : -ENODEV;
 }
 
 void TransportManager::ros_bridge_rx_cb(int64_t now_ms, void *ctx) {
@@ -99,7 +104,7 @@ int TransportManager::init_all(AutonomyRxCallback autonomy_rx_cb, void *autonomy
 
     app_transports_[0] = {"ETH_TEXTUAL", &eth_textual_, false};
     app_transports_[1] = {"ETH_ROS_BRIDGE", &eth_ros_bridge_, false};
-    app_transports_[2] = {"UART_LORA", &UartLora::getInstance(), false};
+    app_transports_[2] = {"UART_LORA", &uart_lora_, false};
 
     /*
      * Phase 1A: Initialize and register all application-owned transports BEFORE starting CAN-FD.

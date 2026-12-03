@@ -15,8 +15,11 @@ class EstopSwitch;
  */
 class CalibrationManager {
 public:
+    CalibrationManager() = default;
+    CalibrationManager(const CalibrationManager&) = delete;
+    CalibrationManager& operator=(const CalibrationManager&) = delete;
+
     void init(const EstopSwitch &estop);
-    void on_cal_response(const deos_message_t *msg);
 
 private:
     enum class Phase : uint8_t {
@@ -26,11 +29,14 @@ private:
         POLL_STATUS,
     };
 
+    static int cal_response_rx_cb(const deos_message_t *msg, void *user_data);
     static int start_cb(const struct deos_calibration_start_payload *req,
                         uint16_t *out_fault_id, void *ctx);
     static int step_cb(uint8_t *progress_pct, uint8_t *step_id,
                        uint16_t *out_fault_id, void *ctx);
     static void abort_cb(void *ctx);
+
+    void on_cal_response(const deos_message_t *msg);
 
     int handle_start(const struct deos_calibration_start_payload *req,
                      uint16_t *out_fault_id);

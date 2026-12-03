@@ -14,6 +14,8 @@
 class LightingController {
 public:
     LightingController();
+    LightingController(const LightingController&) = delete;
+    LightingController& operator=(const LightingController&) = delete;
 
     /**
      * @brief Configure lighting output GPIOs.

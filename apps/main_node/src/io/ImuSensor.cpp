@@ -50,15 +50,14 @@ void ImuSensor::read_compensated_sample(struct deos_sensor_imu_payload &out) con
     out.gyro_z  = static_cast<int16_t>(out.gyro_z  - cal.gyro_bias_z);
 }
 
-static int imu_data_request(const deos_message_t *request, void *user_data) {
-    ARG_UNUSED(user_data);
-
-    if (request->destination != DEOS_NODE_IMU || request->payload_len != 0) {
+int ImuSensor::imu_data_request_cb(const deos_message_t *request, void *user_data) {
+    auto *self = static_cast<const ImuSensor *>(user_data);
+    if (!self || !request || request->destination != DEOS_NODE_IMU || request->payload_len != 0) {
         return -EINVAL;
     }
 
     struct deos_sensor_imu_payload sample = {};
-    ImuSensor::getInstance().read_compensated_sample(sample);
+    self->read_compensated_sample(sample);
 
     return deos_send_from_node(DEOS_NODE_IMU, request->source, DEOS_PRIO_STATUS,
                                DEOS_CLASS_STATUS, DEOS_SERVICE_SENSORS,
@@ -170,11 +169,6 @@ int ImuSensor::cal_clear_cb(void *ctx) {
     return 0;
 }
 
-ImuSensor &ImuSensor::getInstance() {
-    static ImuSensor instance;
-    return instance;
-}
-
 void ImuSensor::init() {
     const int node_result = deos_register_local_node(DEOS_NODE_IMU);
     if (node_result != 0) {
@@ -189,7 +183,7 @@ void ImuSensor::init() {
 
     const int handler_result = deos_register_handler_for_node(
         DEOS_NODE_IMU, DEOS_CLASS_REQUEST, DEOS_SERVICE_SENSORS,
-        DEOS_CMD_SENSOR_IMU_DATA, imu_data_request, nullptr);
+        DEOS_CMD_SENSOR_IMU_DATA, ImuSensor::imu_data_request_cb, this);
     if (handler_result != 0) {
         LOG_ERR("Failed to register IMU data handler: %d", handler_result);
     }

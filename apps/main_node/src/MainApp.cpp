@@ -1,5 +1,4 @@
 #include "MainApp.hpp"
-#include "io/ImuSensor.hpp"
 
 #include <deos/deos_cal.h>
 #include <deos/deos_fault.h>
@@ -15,23 +14,22 @@ MainApp& MainApp::getInstance() {
     return instance;
 }
 
-extern "C" {
-static int main_state_validate_cb(deos_state_t current_state,
-                                  deos_state_t requested_state,
-                                  deos_node_id_t requester,
-                                  void *ctx) {
-    auto *app = static_cast<MainApp *>(ctx);
+int MainApp::state_validate_cb(deos_state_t current_state,
+                               deos_state_t requested_state,
+                               deos_node_id_t requester,
+                               void *ctx) {
+    auto *app = static_cast<const MainApp *>(ctx);
     if (!app) {
         return -EINVAL;
     }
     return app->validate_state_transition(current_state, requested_state, requester);
 }
 
-static void main_state_change_cb(deos_state_t old_state,
-                                 deos_state_t new_state,
-                                 deos_node_id_t requester,
-                                 bool from_global_broadcast,
-                                 void *ctx) {
+void MainApp::state_change_cb(deos_state_t old_state,
+                              deos_state_t new_state,
+                              deos_node_id_t requester,
+                              bool from_global_broadcast,
+                              void *ctx) {
     auto *app = static_cast<MainApp *>(ctx);
     if (!app) {
         return;
@@ -39,12 +37,11 @@ static void main_state_change_cb(deos_state_t old_state,
     app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
 }
 
-static void autonomy_rx_activity_cb(int64_t now_ms, void *ctx) {
+void MainApp::autonomy_rx_activity_cb(int64_t now_ms, void *ctx) {
     auto *sup = static_cast<NodeSupervisor *>(ctx);
     if (sup) {
         sup->notify_autonomy_activity(now_ms);
     }
-}
 }
 
 int MainApp::validate_state_transition(deos_state_t current_state,
@@ -163,14 +160,14 @@ int MainApp::init() {
     deos_state_allow_source(DEOS_NODE_TEXTUAL);
     deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
     deos_state_allow_source(DEOS_NODE_ROS_BRIDGE);
-    deos_state_set_callbacks(main_state_validate_cb, main_state_change_cb, this);
+    deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
 
     /* Hosted IMU and vehicle-wide calibration orchestrator */
-    ImuSensor::getInstance().init();
+    imu_sensor_.init();
     calibration_manager_.init(estop_switch_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
-    ret = transport_manager_.init_all(autonomy_rx_activity_cb, &node_supervisor_);
+    ret = transport_manager_.init_all(MainApp::autonomy_rx_activity_cb, &node_supervisor_);
     if (ret != 0) {
         return ret;
     }
