@@ -62,7 +62,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     }
 
     /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed */
-    if (safety_manager_.is_estop_triggered() &&
+    if (estop_switch_.is_triggered() &&
         requested_state != DEOS_STATE_SAFE &&
         requested_state != DEOS_STATE_FAULT) {
         LOG_WRN("Transition to %s rejected: physical E-STOP is active",
@@ -112,7 +112,7 @@ void MainApp::on_state_changed(deos_state_t old_state,
 }
 
 bool MainApp::is_estop_triggered() const {
-    return safety_manager_.is_estop_triggered();
+    return estop_switch_.is_triggered();
 }
 
 bool MainApp::are_all_critical_nodes_ready() const {
@@ -123,7 +123,10 @@ int MainApp::init() {
     int ret = lighting_controller_.init();
     if (ret != 0) return ret;
 
-    ret = safety_manager_.init();
+    ret = estop_switch_.init();
+    if (ret != 0) return ret;
+
+    ret = hw_watchdog_.init();
     if (ret != 0) return ret;
 
     struct deos_config config = {
@@ -138,7 +141,7 @@ int MainApp::init() {
         return ret;
     }
 
-    safety_manager_.report_boot_reset_cause();
+    hw_watchdog_.report_boot_reset_cause();
 
     /* Node identity and capability metadata (GET_NODE_INFO) */
     const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
@@ -164,7 +167,7 @@ int MainApp::init() {
 
     /* Hosted IMU and vehicle-wide calibration orchestrator */
     ImuSensor::getInstance().init();
-    calibration_manager_.init(safety_manager_);
+    calibration_manager_.init(estop_switch_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
     ret = transport_manager_.init_all(autonomy_rx_activity_cb, &node_supervisor_);
@@ -194,7 +197,7 @@ void MainApp::run() {
     /* Start initial critical-node discovery while in INIT */
     node_supervisor_.begin_boot_discovery();
 
-    bool last_estop_state = safety_manager_.is_estop_triggered();
+    bool last_estop_state = estop_switch_.is_triggered();
     if (last_estop_state) {
         LOG_ERR("!!! E-STOP ACTIVE AT BOOT -> SAFE !!!");
         deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
@@ -203,10 +206,10 @@ void MainApp::run() {
     }
 
     /* Arm STM32 hardware IWDG right before entering supervisor loop */
-    safety_manager_.start_watchdog();
+    hw_watchdog_.start();
 
     while (1) {
-        const bool estop_pressed = safety_manager_.is_estop_triggered();
+        const bool estop_pressed = estop_switch_.is_triggered();
 
         /* --- HARDWARE E-STOP INTERLOCK (LATCHED SAFE) --- */
         if (estop_pressed && !last_estop_state) {
@@ -222,16 +225,16 @@ void MainApp::run() {
         /* --- CALIBRATION ENGINE TICK (O(1) lockless no-op when idle) --- */
         deos_cal_tick();
 
-        /* --- NETWORK MONITOR (500 ms discovery + 2-stage recovery watchdog) --- */
+        /* --- NODE SUPERVISOR (500 ms discovery + 2-stage recovery watchdog) --- */
         node_supervisor_.tick();
 
         /* --- EXTERIOR LIGHTING CONTROLLER --- */
         lighting_controller_.update(get_state(), k_uptime_get_32());
 
         /* --- HARDWARE WATCHDOG FEED --- */
-        safety_manager_.feed_watchdog();
+        hw_watchdog_.feed();
 
         /* Sleep up to 10 ms, waking immediately (<1 ms) on any E-STOP EXTI edge */
-        safety_manager_.wait_or_estop_event(10U);
+        estop_switch_.wait_for_edge(10U);
     }
 }

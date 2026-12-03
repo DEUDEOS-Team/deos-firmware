@@ -1,5 +1,5 @@
 #include "CalibrationManager.hpp"
-#include "../io/SafetyManager.hpp"
+#include "../io/EstopSwitch.hpp"
 
 #include <deos/deos_state.h>
 #include <string.h>
@@ -36,8 +36,8 @@ static int cal_response_rx_cb(const deos_message_t *msg, void *user_data) {
 }
 }
 
-void CalibrationManager::init(const SafetyManager &safety) {
-    safety_ = &safety;
+void CalibrationManager::init(const EstopSwitch &estop) {
+    estop_ = &estop;
     k_mutex_init(&lock_);
 
     /* Listen for calibration responses from external CAN nodes */
@@ -106,13 +106,13 @@ void CalibrationManager::abort_cb(void *ctx) {
 
 int CalibrationManager::handle_start(const struct deos_calibration_start_payload *req,
                                      uint16_t *out_fault_id) {
-    if (!safety_) {
+    if (!estop_) {
         *out_fault_id = DEOS_FAULT_INTERNAL_SOFTWARE_ERROR;
         return DEOS_CAL_STEP_FAILED;
     }
 
     const deos_state_t st = deos_state_get();
-    const bool estop = safety_->is_estop_triggered();
+    const bool estop = estop_->is_triggered();
     if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) || estop) {
         LOG_WRN("ALL_AUTO rejected: state=%u, estop=%d",
                 static_cast<unsigned>(st), estop ? 1 : 0);
@@ -143,7 +143,7 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
 
 int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
                                     uint16_t *out_fault_id) {
-    if (!safety_ || safety_->is_estop_triggered() ||
+    if (!estop_ || estop_->is_triggered() ||
         deos_state_get() != DEOS_STATE_CALIBRATING) {
         handle_abort();
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
@@ -317,8 +317,8 @@ void CalibrationManager::handle_abort() {
         deos_send(abort_node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
                   DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_ABORT, nullptr, 0);
     }
-    if (safety_ && deos_state_get() == DEOS_STATE_CALIBRATING &&
-        !safety_->is_estop_triggered()) {
+    if (estop_ && deos_state_get() == DEOS_STATE_CALIBRATING &&
+        !estop_->is_triggered()) {
         deos_state_set(DEOS_STATE_STANDBY);
     }
 }

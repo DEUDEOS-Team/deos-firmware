@@ -3,9 +3,10 @@
 #include <deos/deos.h>
 #include <stdint.h>
 #include "calibration/CalibrationManager.hpp"
+#include "io/EstopSwitch.hpp"
 #include "io/LightingController.hpp"
-#include "io/SafetyManager.hpp"
 #include "network/NodeSupervisor.hpp"
+#include "system/HardwareWatchdog.hpp"
 #include "transport/TransportManager.hpp"
 
 class MainApp {
@@ -40,7 +41,8 @@ private:
 
     NodeSupervisor node_supervisor_;
     LightingController lighting_controller_;
-    SafetyManager safety_manager_;
+    EstopSwitch estop_switch_;
+    HardwareWatchdog hw_watchdog_;
     CalibrationManager calibration_manager_;
     TransportManager transport_manager_;
 };

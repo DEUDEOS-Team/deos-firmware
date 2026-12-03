@@ -5,17 +5,17 @@
 #include <zephyr/kernel.h>
 #include <stdint.h>
 
-class SafetyManager;
+class EstopSwitch;
 
 /**
  * @brief Orchestrates system-wide ALL_AUTO calibration across local and CAN nodes.
  *
- * Decoupled from MainApp: queries E-STOP via SafetyManager and global state via deos_state.
+ * Decoupled from MainApp: queries E-STOP via EstopSwitch and global state via deos_state.
  * Thread-safe across CAN RX responses and main-loop deos_cal_tick() via lock_.
  */
 class CalibrationManager {
 public:
-    void init(const SafetyManager &safety);
+    void init(const EstopSwitch &estop);
     void on_cal_response(const deos_message_t *msg);
 
 private:
@@ -38,7 +38,7 @@ private:
                     uint16_t *out_fault_id);
     void handle_abort();
 
-    const SafetyManager *safety_ = nullptr;
+    const EstopSwitch *estop_ = nullptr;
     struct k_mutex lock_{};
 
     Phase phase_ = Phase::IDLE;
