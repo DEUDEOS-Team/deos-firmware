@@ -328,6 +328,13 @@ west build -b <board> apps/<app> -d build/<app> --pristine
 west flash -d build/<app>
 ```
 
+For `apps/main_node`, optional Kconfig overlays are available for vehicle release (`CONFIG_ASSERT=n`, WRN/ERR logging, `CONFIG_RESET_ON_FATAL_ERROR=y`) and runtime stack/CPU profiling (`CONFIG_THREAD_ANALYZER=y`, 10 s console reports):
+
+```bash
+west build -b nucleo_h563zi apps/main_node -d build/main_node_release --pristine -- -DOVERLAY_CONFIG=prj_release.conf
+west build -b nucleo_h563zi apps/main_node -d build/main_node_profile --pristine -- -DOVERLAY_CONFIG=prj_profile.conf
+```
+
 Known board overlays include `nucleo_h563zi` and, for several apps, `nucleo_h7a3zi_q`. Use the board actually represented by the target app's `boards/<board>.overlay`.
 
 Project helper equivalents when run from the intended app directory:
