@@ -105,9 +105,9 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
 
     deos_state_t st = app_->get_state();
     if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) ||
-        app_->safety_manager.is_estop_triggered()) {
+        app_->is_estop_triggered()) {
         LOG_WRN("ALL_AUTO rejected: state=%u, estop=%d",
-                static_cast<unsigned>(st), app_->safety_manager.is_estop_triggered());
+                static_cast<unsigned>(st), app_->is_estop_triggered());
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
@@ -128,7 +128,7 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
 
 int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
                                     uint16_t *out_fault_id) {
-    if (!app_ || app_->safety_manager.is_estop_triggered() ||
+    if (!app_ || app_->is_estop_triggered() ||
         app_->get_state() != DEOS_STATE_CALIBRATING) {
         handle_abort();
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
@@ -262,7 +262,7 @@ void CalibrationManager::handle_abort() {
     }
     phase_ = Phase::IDLE;
     if (app_ && app_->get_state() == DEOS_STATE_CALIBRATING &&
-        !app_->safety_manager.is_estop_triggered()) {
+        !app_->is_estop_triggered()) {
         app_->set_state(DEOS_STATE_STANDBY);
     }
 }

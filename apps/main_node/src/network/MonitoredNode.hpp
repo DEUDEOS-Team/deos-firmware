@@ -1,0 +1,97 @@
+#pragma once
+
+#include <deos/deos.h>
+#include <stdint.h>
+
+/**
+ * @brief Self-contained per-node link lifecycle & watchdog state machine.
+ *
+ * Pure domain model (no mutexes, no network I/O, no MainApp coupling).
+ * All state invariants are enforced internally; callers execute the returned
+ * Decision / TickDecision after releasing synchronization locks.
+ */
+class MonitoredNode {
+public:
+    enum class LinkState : uint8_t {
+        DISCOVERING = 0, /* Not subscribed; polled via GET_STATE in STANDBY */
+        SUBSCRIBING,     /* SUBSCRIBE(HEARTBEAT) sent; awaiting RESPONSE ACK */
+        SUBSCRIBED,      /* SUBSCRIBE ACK confirmed; monitored by heartbeat watchdog */
+        RECOVERING,      /* Heartbeat missed (>2500 ms); 1000 ms self-recovery window */
+    };
+
+    struct Snapshot {
+        deos_node_id_t node_id;
+        LinkState link_state;
+        deos_state_t reported_state;
+        int64_t last_heartbeat_ms;
+        bool heartbeat_fresh;
+    };
+
+    struct EventDecision {
+        bool escalate_fault = false;
+        bool send_subscribe = false;
+        bool subscribe_accepted = false;
+        bool subscribe_rejected = false;
+        bool recovered = false;
+        bool waiting_in_init = false;
+        bool announced_standby = false;
+        deos_state_t enforce_state = DEOS_STATE_UNKNOWN;
+        deos_state_t reported_state = DEOS_STATE_UNKNOWN;
+    };
+
+    enum class TickAction : uint8_t {
+        NONE = 0,
+        SEND_GET_STATE,
+        START_RECOVERY_PROBE,
+        RAISE_CRITICAL_TIMEOUT_FAULT,
+    };
+
+    static constexpr uint16_t kHeartbeatIntervalMs     = 1000U;
+    static constexpr int64_t  kDiscoveryPollMs         = 500;
+    static constexpr int64_t  kSubscribeAckTimeoutMs   = 500;
+    static constexpr int64_t  kSubscribeMinRetryMs     = 200;
+    static constexpr int64_t  kWatchdogTimeoutMs       = 2500;
+    static constexpr int64_t  kRecoveryWindowMs        = 1000;
+    static constexpr int64_t  kRecoveryProbeIntervalMs = 250;
+
+    explicit MonitoredNode(deos_node_id_t node_id = DEOS_NODE_INVALID);
+
+    void reset(deos_node_id_t node_id);
+    void seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms);
+
+    EventDecision on_get_state_response(deos_state_t reported_state,
+                                        deos_state_t global_state,
+                                        int64_t now_ms);
+
+    EventDecision on_subscribe_response(deos_result_t result,
+                                        deos_state_t global_state,
+                                        int64_t now_ms);
+
+    EventDecision on_heartbeat(deos_state_t reported_state,
+                               deos_state_t global_state,
+                               int64_t now_ms);
+
+    TickAction tick(deos_state_t global_state, int64_t now_ms);
+
+    bool is_ready_for_arming(int64_t now_ms) const;
+    Snapshot snapshot(int64_t now_ms) const;
+    deos_node_id_t node_id() const { return node_id_; }
+
+    static const char *link_state_name(LinkState state);
+
+private:
+    bool is_heartbeat_fresh(int64_t now_ms) const;
+    void transition_to_subscribed(int64_t now_ms);
+    void transition_to_recovering(int64_t now_ms);
+    void transition_to_discovering(int64_t now_ms, bool clear_reported_state);
+
+    static deos_state_t next_state_step(deos_state_t node_state, deos_state_t target_state);
+
+    deos_node_id_t node_id_ = DEOS_NODE_INVALID;
+    LinkState link_ = LinkState::DISCOVERING;
+    deos_state_t reported_state_ = DEOS_STATE_UNKNOWN;
+    int64_t last_heartbeat_ms_ = 0;
+    int64_t last_probe_ms_ = 0;
+    int64_t last_subscribe_req_ms_ = 0;
+    int64_t recovery_started_ms_ = 0;
+};

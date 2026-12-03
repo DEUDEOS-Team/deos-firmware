@@ -36,40 +36,11 @@ extern "C" {
                                       deos_state_t requested_state,
                                       deos_node_id_t requester,
                                       void *ctx) {
-        MainApp *app = static_cast<MainApp *>(ctx);
+        auto *app = static_cast<MainApp *>(ctx);
         if (!app) {
             return -EINVAL;
         }
-
-        /* Operator-only lock: ROS_BRIDGE cannot arm STANDBY->READY or clear SAFE/FAULT */
-        if (requester == DEOS_NODE_ROS_BRIDGE) {
-            if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
-                ((current_state == DEOS_STATE_SAFE || current_state == DEOS_STATE_FAULT) &&
-                 requested_state == DEOS_STATE_STANDBY)) {
-                LOG_WRN("ROS_BRIDGE not permitted for %s -> %s (operator action required)",
-                        state_to_str(current_state), state_to_str(requested_state));
-                return -EACCES;
-            }
-        }
-
-        /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed */
-        if (app->safety_manager.is_estop_triggered() &&
-            requested_state != DEOS_STATE_SAFE &&
-            requested_state != DEOS_STATE_FAULT) {
-            LOG_WRN("Transition to %s rejected: physical E-STOP is active",
-                    state_to_str(requested_state));
-            return -EACCES;
-        }
-
-        /* Arming gate: all critical nodes must be subscribed (ONLINE) and in STANDBY */
-        if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
-            if (!app->network_monitor.are_all_critical_nodes_ready()) {
-                LOG_WRN("STANDBY -> READY rejected: critical nodes not all online in STANDBY");
-                return -EACCES;
-            }
-        }
-
-        return 0;
+        return app->validate_state_transition(current_state, requested_state, requester);
     }
 
     static void main_state_change_cb(deos_state_t old_state,
@@ -77,65 +48,21 @@ extern "C" {
                                      deos_node_id_t requester,
                                      bool from_global_broadcast,
                                      void *ctx) {
-        ARG_UNUSED(requester);
-        MainApp *app = static_cast<MainApp *>(ctx);
+        auto *app = static_cast<MainApp *>(ctx);
         if (!app) {
             return;
         }
-
-        /* Apply local safety effects before any transport operation */
-        app->led_controller.update(new_state, k_uptime_get_32());
-        LOG_INF("System State changed to: %s", state_to_str(new_state));
-
-        /*
-         * Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it).
-         * Also do NOT broadcast Main's own local INIT -> STANDBY boot completion, so endpoints
-         * still running their own hardware self-tests in INIT are never forced into STANDBY.
-         */
-        const bool is_local_boot_standby =
-            (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
-        if (!from_global_broadcast && !is_local_boot_standby) {
-            deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
-                                    ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
-            uint8_t state_byte = (uint8_t)new_state;
-            int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND,
-                                DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
-                                &state_byte, sizeof(state_byte));
-            if (ret != 0) {
-                LOG_WRN("Failed to broadcast state %s: %d", state_to_str(new_state), ret);
-            }
-        }
+        app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
     }
 
     int lighting_command_rx_callback(const deos_message_t *msg, void *user_data) {
-        MainApp& app = MainApp::getInstance();
-
-        if (msg->payload_len >= 1) {
-            uint8_t light_id = msg->payload[0];
-            bool turn_on = (msg->command == DEOS_CMD_LIGHTING_TURN_ON);
-
-            LOG_INF("Lighting Cmd RX from %s (0x%02X): Light ID %d -> %s",
-                    deos_node_name(msg->source), msg->source, light_id, turn_on ? "ON" : "OFF");
-
-            int ret = app.led_controller.set_light(light_id, turn_on);
-            if (ret == 0) {
-                struct deos_lighting_status_payload status = app.led_controller.get_status();
-                deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
-            } else {
-                deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
-            }
-        } else {
-            LOG_WRN("Invalid LIGHTING command payload length: %d", msg->payload_len);
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
-        }
-        return 0;
+        ARG_UNUSED(user_data);
+        return MainApp::getInstance().handle_lighting_command(msg);
     }
 
     int lighting_get_status_rx_callback(const deos_message_t *msg, void *user_data) {
-        MainApp& app = MainApp::getInstance();
-        struct deos_lighting_status_payload status = app.led_controller.get_status();
-        deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
-        return 0;
+        ARG_UNUSED(user_data);
+        return MainApp::getInstance().handle_lighting_status_request(msg);
     }
 
     deos_transport_t c_routing_policy(deos_node_id_t destination) {
@@ -158,11 +85,111 @@ extern "C" {
     }
 }
 
+int MainApp::validate_state_transition(deos_state_t current_state,
+                                       deos_state_t requested_state,
+                                       deos_node_id_t requester) const {
+    /* Operator-only lock: ROS_BRIDGE cannot arm STANDBY->READY or clear SAFE/FAULT */
+    if (requester == DEOS_NODE_ROS_BRIDGE) {
+        if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
+            ((current_state == DEOS_STATE_SAFE || current_state == DEOS_STATE_FAULT) &&
+             requested_state == DEOS_STATE_STANDBY)) {
+            LOG_WRN("ROS_BRIDGE not permitted for %s -> %s (operator action required)",
+                    state_to_str(current_state), state_to_str(requested_state));
+            return -EACCES;
+        }
+    }
+
+    /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed */
+    if (safety_manager_.is_estop_triggered() &&
+        requested_state != DEOS_STATE_SAFE &&
+        requested_state != DEOS_STATE_FAULT) {
+        LOG_WRN("Transition to %s rejected: physical E-STOP is active",
+                state_to_str(requested_state));
+        return -EACCES;
+    }
+
+    /* Arming gate: all critical nodes must be SUBSCRIBED and in STANDBY */
+    if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
+        if (!network_monitor_.are_all_critical_nodes_ready()) {
+            LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
+            return -EACCES;
+        }
+    }
+
+    return 0;
+}
+
+void MainApp::on_state_changed(deos_state_t old_state,
+                               deos_state_t new_state,
+                               deos_node_id_t requester,
+                               bool from_global_broadcast) {
+    ARG_UNUSED(requester);
+
+    /* Apply local safety effects before any transport operation */
+    led_controller_.update(new_state, k_uptime_get_32());
+    LOG_INF("System State changed to: %s", state_to_str(new_state));
+
+    /*
+     * Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it).
+     * Also do NOT broadcast Main's own local INIT -> STANDBY boot completion, so endpoints
+     * still running their own hardware self-tests in INIT are never forced into STANDBY.
+     */
+    const bool is_local_boot_standby =
+        (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
+    if (!from_global_broadcast && !is_local_boot_standby) {
+        deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
+                                   ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
+        uint8_t state_byte = (uint8_t)new_state;
+        int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND,
+                            DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+                            &state_byte, sizeof(state_byte));
+        if (ret != 0) {
+            LOG_WRN("Failed to broadcast state %s: %d", state_to_str(new_state), ret);
+        }
+    }
+}
+
+int MainApp::handle_lighting_command(const deos_message_t *msg) {
+    if (msg->payload_len >= 1) {
+        uint8_t light_id = msg->payload[0];
+        bool turn_on = (msg->command == DEOS_CMD_LIGHTING_TURN_ON);
+
+        LOG_INF("Lighting Cmd RX from %s (0x%02X): Light ID %d -> %s",
+                deos_node_name(msg->source), msg->source, light_id, turn_on ? "ON" : "OFF");
+
+        int ret = led_controller_.set_light(light_id, turn_on);
+        if (ret == 0) {
+            struct deos_lighting_status_payload status = led_controller_.get_status();
+            deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
+        } else {
+            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+        }
+    } else {
+        LOG_WRN("Invalid LIGHTING command payload length: %d", msg->payload_len);
+        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+    }
+    return 0;
+}
+
+int MainApp::handle_lighting_status_request(const deos_message_t *msg) const {
+    struct deos_lighting_status_payload status = led_controller_.get_status();
+    deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
+    return 0;
+}
+
+bool MainApp::is_estop_triggered() const {
+    return safety_manager_.is_estop_triggered();
+}
+
+bool MainApp::are_all_critical_nodes_ready() const {
+    return network_monitor_.are_all_critical_nodes_ready();
+}
+
 int MainApp::init() {
-    int ret = led_controller.init();
+    int ret = led_controller_.init();
     if (ret != 0) return ret;
 
-    ret = safety_manager.init();
+    ret = safety_manager_.init();
     if (ret != 0) return ret;
 
     struct deos_config config = {
@@ -191,7 +218,7 @@ int MainApp::init() {
     }
     
     /* Ağ izleyici (Heartbeat, GET_STATE/SUBSCRIBE ACK, 500 ms keşif ve 2 aşamalı watchdog) */
-    network_monitor.init(*this);
+    network_monitor_.init();
 
     /* Merkezi durum makinesi: yetkili kaynaklar ve güvenlik kancaları */
     deos_state_allow_source(DEOS_NODE_GROUND_CONTROL);
@@ -214,7 +241,7 @@ int MainApp::init() {
     EthRosBridge::getInstance().init();
     UartLora::getInstance().init();
     ImuSensor::getInstance().init();
-    calibration_manager.init(*this);
+    calibration_manager_.init(*this);
 
     return 0;
 }
@@ -233,9 +260,9 @@ void MainApp::run() {
     LOG_INF("Main System Controller (Brain) loop started.");
 
     /* INIT aşamasında kritik düğümlerin ilk durum yoklamasını başlat (abone olamayanlar STANDBY'da 500 ms'de bir taranır) */
-    network_monitor.begin_boot_discovery();
+    network_monitor_.begin_boot_discovery();
 
-    bool last_estop_state = safety_manager.is_estop_triggered();
+    bool last_estop_state = safety_manager_.is_estop_triggered();
     if (last_estop_state) {
         LOG_ERR("!!! E-STOP ACTIVE AT BOOT -> SAFE !!!");
         deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
@@ -247,7 +274,7 @@ void MainApp::run() {
     uint32_t ms_counter = 0;
 
     while (1) {
-        bool estop_pressed = safety_manager.is_estop_triggered();
+        bool estop_pressed = safety_manager_.is_estop_triggered();
 
         /* --- DONANIMSAL KESME / GÜVENLİK KONTROLÜ (LATCHED SAFE) --- */
         if (estop_pressed && !last_estop_state) {
@@ -265,10 +292,10 @@ void MainApp::run() {
         deos_cal_tick();
 
         /* --- NETWORK MONITOR (500 ms keşif + 2 aşamalı watchdog / kurtarma) --- */
-        network_monitor.tick();
+        network_monitor_.tick();
 
         /* --- STATE MACHINE (DURUM MAKİNESİ) Görselleri --- */
-        led_controller.update(get_state(), ms_counter);
+        led_controller_.update(get_state(), ms_counter);
 
         ms_counter += 10;
         k_sleep(K_MSEC(10));
