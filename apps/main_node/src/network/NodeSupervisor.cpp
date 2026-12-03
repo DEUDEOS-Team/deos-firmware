@@ -1,4 +1,4 @@
-#include "NetworkMonitor.hpp"
+#include "NodeSupervisor.hpp"
 
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
@@ -8,7 +8,7 @@ LOG_MODULE_DECLARE(main_node_app);
 
 namespace {
 
-constexpr deos_node_id_t kCriticalNodeIds[NetworkMonitor::kCriticalNodeCount] = {
+constexpr deos_node_id_t kCriticalNodeIds[NodeSupervisor::kCriticalNodeCount] = {
     DEOS_NODE_BMS_MAIN,
     DEOS_NODE_BMS_AUX,
     DEOS_NODE_TRACTION,
@@ -17,24 +17,24 @@ constexpr deos_node_id_t kCriticalNodeIds[NetworkMonitor::kCriticalNodeCount] = 
 };
 
 struct DeferredTickAction {
-    MonitoredNode::TickAction action = MonitoredNode::TickAction::NONE;
+    EcuSession::TickAction action = EcuSession::TickAction::NONE;
     deos_node_id_t node_id = DEOS_NODE_INVALID;
 };
 
 } // namespace
 
-NetworkMonitor::NetworkMonitor() {
+NodeSupervisor::NodeSupervisor() {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        nodes_[i].reset(kCriticalNodeIds[i]);
+        sessions_[i].reset(kCriticalNodeIds[i]);
     }
 }
 
-void NetworkMonitor::init() {
+void NodeSupervisor::init() {
     k_mutex_init(&lock_);
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        nodes_[i].reset(kCriticalNodeIds[i]);
+        sessions_[i].reset(kCriticalNodeIds[i]);
     }
     k_mutex_unlock(&lock_);
 
@@ -46,68 +46,68 @@ void NetworkMonitor::init() {
                           DEOS_CMD_SYSTEM_SUBSCRIBE, subscribe_resp_rx_cb, this);
 }
 
-void NetworkMonitor::begin_boot_discovery() {
+void NodeSupervisor::begin_boot_discovery() {
     const int64_t now = k_uptime_get();
-    /* Stagger subsequent 500 ms discovery polls by 100 ms/node to avoid CAN TX bursts */
+    /* Stagger subsequent 500 ms discovery polls by 100 ms/ECU to avoid CAN TX bursts */
     const int64_t stagger_step_ms =
-        MonitoredNode::kDiscoveryPollMs / static_cast<int64_t>(kCriticalNodeCount);
+        EcuSession::kDiscoveryPollMs / static_cast<int64_t>(kCriticalNodeCount);
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        nodes_[i].seed_boot_probe(now, static_cast<int64_t>(i) * stagger_step_ms);
+        sessions_[i].seed_boot_probe(now, static_cast<int64_t>(i) * stagger_step_ms);
     }
     k_mutex_unlock(&lock_);
 
-    LOG_INF("NetworkMonitor: Starting boot GET_STATE discovery for %u critical nodes",
+    LOG_INF("NodeSupervisor: Starting boot GET_STATE discovery for %u critical ECUs",
             static_cast<unsigned int>(kCriticalNodeCount));
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
         send_get_state(kCriticalNodeIds[i]);
     }
 }
 
-int NetworkMonitor::heartbeat_rx_cb(const deos_message_t *msg, void *user_data) {
-    auto *self = static_cast<NetworkMonitor *>(user_data);
+int NodeSupervisor::heartbeat_rx_cb(const deos_message_t *msg, void *user_data) {
+    auto *self = static_cast<NodeSupervisor *>(user_data);
     if (self && msg) {
         self->on_heartbeat(msg);
     }
     return 0;
 }
 
-int NetworkMonitor::get_state_resp_rx_cb(const deos_message_t *msg, void *user_data) {
-    auto *self = static_cast<NetworkMonitor *>(user_data);
+int NodeSupervisor::get_state_resp_rx_cb(const deos_message_t *msg, void *user_data) {
+    auto *self = static_cast<NodeSupervisor *>(user_data);
     if (self && msg) {
         self->on_get_state_response(msg);
     }
     return 0;
 }
 
-int NetworkMonitor::subscribe_resp_rx_cb(const deos_message_t *msg, void *user_data) {
-    auto *self = static_cast<NetworkMonitor *>(user_data);
+int NodeSupervisor::subscribe_resp_rx_cb(const deos_message_t *msg, void *user_data) {
+    auto *self = static_cast<NodeSupervisor *>(user_data);
     if (self && msg) {
         self->on_subscribe_response(msg);
     }
     return 0;
 }
 
-MonitoredNode *NetworkMonitor::find_node_locked(deos_node_id_t node_id) {
+EcuSession *NodeSupervisor::find_session_locked(deos_node_id_t node_id) {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        if (nodes_[i].node_id() == node_id) {
-            return &nodes_[i];
+        if (sessions_[i].node_id() == node_id) {
+            return &sessions_[i];
         }
     }
     return nullptr;
 }
 
-const MonitoredNode *NetworkMonitor::find_node_locked(deos_node_id_t node_id) const {
+const EcuSession *NodeSupervisor::find_session_locked(deos_node_id_t node_id) const {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        if (nodes_[i].node_id() == node_id) {
-            return &nodes_[i];
+        if (sessions_[i].node_id() == node_id) {
+            return &sessions_[i];
         }
     }
     return nullptr;
 }
 
-void NetworkMonitor::send_get_state(deos_node_id_t node_id) {
+void NodeSupervisor::send_get_state(deos_node_id_t node_id) {
     int ret = deos_send(node_id, DEOS_PRIO_NETWORK, DEOS_CLASS_REQUEST,
                         DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_GET_STATE, nullptr, 0);
     if (ret != 0) {
@@ -116,20 +116,20 @@ void NetworkMonitor::send_get_state(deos_node_id_t node_id) {
     }
 }
 
-void NetworkMonitor::send_heartbeat_subscribe(deos_node_id_t node_id) {
+void NodeSupervisor::send_heartbeat_subscribe(deos_node_id_t node_id) {
     int ret = deos_subscribe(node_id, DEOS_SERVICE_SYSTEM,
                              DEOS_CMD_SYSTEM_HEARTBEAT,
-                             MonitoredNode::kHeartbeatIntervalMs, 0);
+                             EcuSession::kHeartbeatIntervalMs, 0);
     if (ret == 0) {
         LOG_INF("Sent HEARTBEAT SUBSCRIBE to %s (0x%02X) @ %u ms",
-                deos_node_name(node_id), node_id, MonitoredNode::kHeartbeatIntervalMs);
+                deos_node_name(node_id), node_id, EcuSession::kHeartbeatIntervalMs);
     } else {
         LOG_WRN("Failed to send HEARTBEAT SUBSCRIBE to %s (0x%02X): %d",
                 deos_node_name(node_id), node_id, ret);
     }
 }
 
-void NetworkMonitor::send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state) {
+void NodeSupervisor::send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state) {
     deos_priority_t prio = (target_state == DEOS_STATE_SAFE || target_state == DEOS_STATE_FAULT)
                                ? DEOS_PRIO_EMERGENCY
                                : DEOS_PRIO_CRITICAL_CONTROL;
@@ -143,17 +143,17 @@ void NetworkMonitor::send_state_enforcement(deos_node_id_t node_id, deos_state_t
     }
 }
 
-void NetworkMonitor::execute_event_decision(deos_node_id_t node_id,
+void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
                                             deos_state_t global_state,
-                                            const MonitoredNode::EventDecision &decision,
+                                            const EcuSession::EventDecision &decision,
                                             deos_result_t sub_result) {
     if (decision.waiting_in_init) {
-        LOG_DBG("Node %s (0x%02X) still in INIT; deferring HEARTBEAT subscription",
+        LOG_DBG("ECU %s (0x%02X) still in INIT; deferring HEARTBEAT subscription",
                 deos_node_name(node_id), node_id);
     }
 
     if (decision.escalate_fault) {
-        LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Critical node %s (0x%02X) reported FAULT -> FAULT",
+        LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Critical ECU %s (0x%02X) reported FAULT -> FAULT",
                 deos_node_name(node_id), node_id);
         deos_state_set(DEOS_STATE_FAULT);
         return;
@@ -161,31 +161,31 @@ void NetworkMonitor::execute_event_decision(deos_node_id_t node_id,
 
     if (decision.subscribe_accepted) {
         if (decision.recovered) {
-            LOG_INF("[RECOVERY OK] Node %s (0x%02X) re-subscribed to HEARTBEAT -> SUBSCRIBED",
+            LOG_INF("[RECOVERY OK] ECU %s (0x%02X) re-subscribed to HEARTBEAT -> SUBSCRIBED",
                     deos_node_name(node_id), node_id);
         } else {
-            LOG_INF("Node %s (0x%02X) HEARTBEAT subscription ACKed -> SUBSCRIBED (state=%s)",
+            LOG_INF("ECU %s (0x%02X) HEARTBEAT subscription ACKed -> SUBSCRIBED (state=%s)",
                     deos_node_name(node_id), node_id,
                     deos_state_name(decision.reported_state));
         }
     } else if (decision.subscribe_rejected) {
-        LOG_WRN("Node %s (0x%02X) rejected HEARTBEAT SUBSCRIBE (result=0x%02X)",
+        LOG_WRN("ECU %s (0x%02X) rejected HEARTBEAT SUBSCRIBE (result=0x%02X)",
                 deos_node_name(node_id), node_id, static_cast<unsigned int>(sub_result));
     } else if (decision.recovered) {
-        LOG_INF("[RECOVERY OK] Node %s (0x%02X) heartbeat resumed within grace window -> SUBSCRIBED",
+        LOG_INF("[RECOVERY OK] ECU %s (0x%02X) heartbeat resumed within grace window -> SUBSCRIBED",
                 deos_node_name(node_id), node_id);
     }
 
     if (decision.send_subscribe) {
         if (decision.announced_standby) {
-            LOG_INF("Node %s (0x%02X) announced STANDBY -> opening HEARTBEAT subscription",
+            LOG_INF("ECU %s (0x%02X) announced STANDBY -> opening HEARTBEAT subscription",
                     deos_node_name(node_id), node_id);
         }
         send_heartbeat_subscribe(node_id);
     }
 
     if (decision.enforce_state != DEOS_STATE_UNKNOWN) {
-        LOG_WRN("Node %s (0x%02X) state alignment (node=%s -> %s, global=%s)",
+        LOG_WRN("ECU %s (0x%02X) state alignment (ecu=%s -> %s, global=%s)",
                 deos_node_name(node_id), node_id,
                 deos_state_name(decision.reported_state),
                 deos_state_name(decision.enforce_state),
@@ -194,7 +194,7 @@ void NetworkMonitor::execute_event_decision(deos_node_id_t node_id,
     }
 }
 
-void NetworkMonitor::on_get_state_response(const deos_message_t *msg) {
+void NodeSupervisor::on_get_state_response(const deos_message_t *msg) {
     if (msg->payload_len < 2U) {
         return;
     }
@@ -214,13 +214,13 @@ void NetworkMonitor::on_get_state_response(const deos_message_t *msg) {
     const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
-    MonitoredNode::EventDecision decision{};
+    EcuSession::EventDecision decision{};
     bool tracked = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
-    MonitoredNode *node = find_node_locked(msg->source);
-    if (node) {
-        decision = node->on_get_state_response(reported_state, global_state, now);
+    EcuSession *session = find_session_locked(msg->source);
+    if (session) {
+        decision = session->on_get_state_response(reported_state, global_state, now);
         tracked = true;
     }
     k_mutex_unlock(&lock_);
@@ -236,7 +236,7 @@ void NetworkMonitor::on_get_state_response(const deos_message_t *msg) {
     execute_event_decision(msg->source, global_state, decision);
 }
 
-void NetworkMonitor::on_subscribe_response(const deos_message_t *msg) {
+void NodeSupervisor::on_subscribe_response(const deos_message_t *msg) {
     if (msg->payload_len < sizeof(struct deos_subscribe_resp_payload)) {
         return;
     }
@@ -251,13 +251,13 @@ void NetworkMonitor::on_subscribe_response(const deos_message_t *msg) {
     const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
-    MonitoredNode::EventDecision decision{};
+    EcuSession::EventDecision decision{};
     bool tracked = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
-    MonitoredNode *node = find_node_locked(msg->source);
-    if (node) {
-        decision = node->on_subscribe_response(result, global_state, now);
+    EcuSession *session = find_session_locked(msg->source);
+    if (session) {
+        decision = session->on_subscribe_response(result, global_state, now);
         tracked = true;
     }
     k_mutex_unlock(&lock_);
@@ -267,7 +267,7 @@ void NetworkMonitor::on_subscribe_response(const deos_message_t *msg) {
     }
 }
 
-void NetworkMonitor::on_heartbeat(const deos_message_t *msg) {
+void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     deos_state_t reported_state = DEOS_STATE_UNKNOWN;
     if (msg->payload_len == sizeof(struct deos_heartbeat_payload)) {
         const auto *pl = reinterpret_cast<const struct deos_heartbeat_payload *>(msg->payload);
@@ -281,13 +281,13 @@ void NetworkMonitor::on_heartbeat(const deos_message_t *msg) {
     const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
-    MonitoredNode::EventDecision decision{};
+    EcuSession::EventDecision decision{};
     bool tracked = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
-    MonitoredNode *node = find_node_locked(msg->source);
-    if (node) {
-        decision = node->on_heartbeat(reported_state, global_state, now);
+    EcuSession *session = find_session_locked(msg->source);
+    if (session) {
+        decision = session->on_heartbeat(reported_state, global_state, now);
         tracked = true;
     }
     k_mutex_unlock(&lock_);
@@ -303,7 +303,7 @@ void NetworkMonitor::on_heartbeat(const deos_message_t *msg) {
     execute_event_decision(msg->source, global_state, decision);
 }
 
-void NetworkMonitor::tick() {
+void NodeSupervisor::tick() {
     const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
@@ -312,28 +312,28 @@ void NetworkMonitor::tick() {
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        MonitoredNode::TickAction act = nodes_[i].tick(global_state, now);
-        if (act != MonitoredNode::TickAction::NONE) {
-            actions[action_count++] = {act, nodes_[i].node_id()};
+        EcuSession::TickAction act = sessions_[i].tick(global_state, now);
+        if (act != EcuSession::TickAction::NONE) {
+            actions[action_count++] = {act, sessions_[i].node_id()};
         }
     }
     k_mutex_unlock(&lock_);
 
     for (size_t i = 0; i < action_count; i++) {
         switch (actions[i].action) {
-        case MonitoredNode::TickAction::SEND_GET_STATE:
+        case EcuSession::TickAction::SEND_GET_STATE:
             send_get_state(actions[i].node_id);
             break;
 
-        case MonitoredNode::TickAction::START_RECOVERY_PROBE:
-            LOG_WRN("[WATCHDOG] Node %s (0x%02X) heartbeat lost (>%lld ms) -> 1000 ms self-recovery probe",
+        case EcuSession::TickAction::START_RECOVERY_PROBE:
+            LOG_WRN("[WATCHDOG] ECU %s (0x%02X) heartbeat lost (>%lld ms) -> 1000 ms self-recovery probe",
                     deos_node_name(actions[i].node_id), actions[i].node_id,
-                    static_cast<long long>(MonitoredNode::kWatchdogTimeoutMs));
+                    static_cast<long long>(EcuSession::kWatchdogTimeoutMs));
             send_get_state(actions[i].node_id);
             break;
 
-        case MonitoredNode::TickAction::RAISE_CRITICAL_TIMEOUT_FAULT:
-            LOG_ERR("!!! NETWORK WATCHDOG CRITICAL FAULT !!! Node %s (0x%02X) failed 1000 ms recovery -> FAULT",
+        case EcuSession::TickAction::RAISE_CRITICAL_TIMEOUT_FAULT:
+            LOG_ERR("!!! ECU WATCHDOG CRITICAL FAULT !!! %s (0x%02X) failed 1000 ms recovery -> FAULT",
                     deos_node_name(actions[i].node_id), actions[i].node_id);
             /*
              * Raises CRITICAL fault -> deos_core automatically transitions MAIN_STM32 to FAULT
@@ -343,13 +343,13 @@ void NetworkMonitor::tick() {
             deos_fault_raise(DEOS_FAULT_COMMUNICATION_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
             break;
 
-        case MonitoredNode::TickAction::NONE:
+        case EcuSession::TickAction::NONE:
             break;
         }
     }
 }
 
-bool NetworkMonitor::are_all_critical_nodes_ready() const {
+bool NodeSupervisor::are_all_critical_nodes_ready() const {
     const int64_t now = k_uptime_get();
     NodeStatus snapshot[kCriticalNodeCount];
     bool ready_flags[kCriticalNodeCount];
@@ -357,8 +357,8 @@ bool NetworkMonitor::are_all_critical_nodes_ready() const {
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        snapshot[i] = nodes_[i].snapshot(now);
-        ready_flags[i] = nodes_[i].is_ready_for_arming(now);
+        snapshot[i] = sessions_[i].snapshot(now);
+        ready_flags[i] = sessions_[i].is_ready_for_arming(now);
         if (!ready_flags[i]) {
             all_ready = false;
         }
@@ -371,7 +371,7 @@ bool NetworkMonitor::are_all_critical_nodes_ready() const {
                 const NodeStatus &s = snapshot[i];
                 LOG_WRN("Arming blocked by %s (0x%02X): link=%s, state=%s, hb_fresh=%d",
                         deos_node_name(s.node_id), s.node_id,
-                        MonitoredNode::link_state_name(s.link_state),
+                        EcuSession::link_state_name(s.link_state),
                         deos_state_name(s.reported_state),
                         s.heartbeat_fresh ? 1 : 0);
             }
@@ -381,16 +381,16 @@ bool NetworkMonitor::are_all_critical_nodes_ready() const {
     return all_ready;
 }
 
-bool NetworkMonitor::get_node_status(deos_node_id_t node_id, NodeStatus &out) const {
+bool NodeSupervisor::get_node_status(deos_node_id_t node_id, NodeStatus &out) const {
     const int64_t now = k_uptime_get();
 
     k_mutex_lock(&lock_, K_FOREVER);
-    const MonitoredNode *node = find_node_locked(node_id);
-    if (!node) {
+    const EcuSession *session = find_session_locked(node_id);
+    if (!session) {
         k_mutex_unlock(&lock_);
         return false;
     }
-    out = node->snapshot(now);
+    out = session->snapshot(now);
     k_mutex_unlock(&lock_);
     return true;
 }

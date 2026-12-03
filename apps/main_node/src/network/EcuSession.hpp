@@ -4,13 +4,13 @@
 #include <stdint.h>
 
 /**
- * @brief Self-contained per-node link lifecycle & watchdog state machine.
+ * @brief Encapsulated per-ECU communication, subscription, and watchdog session.
  *
- * Pure domain model (no mutexes, no network I/O, no MainApp coupling).
- * All state invariants are enforced internally; callers execute the returned
- * Decision / TickDecision after releasing synchronization locks.
+ * Pure domain state machine (no mutexes, no network I/O, no MainApp coupling).
+ * All lifecycle invariants are enforced internally; NodeSupervisor executes the
+ * returned EventDecision / TickAction after releasing its synchronization lock.
  */
-class MonitoredNode {
+class EcuSession {
 public:
     enum class LinkState : uint8_t {
         DISCOVERING = 0, /* Not subscribed; polled via GET_STATE in STANDBY */
@@ -54,7 +54,7 @@ public:
     static constexpr int64_t  kRecoveryWindowMs        = 1000;
     static constexpr int64_t  kRecoveryProbeIntervalMs = 250;
 
-    explicit MonitoredNode(deos_node_id_t node_id = DEOS_NODE_INVALID);
+    explicit EcuSession(deos_node_id_t node_id = DEOS_NODE_INVALID);
 
     void reset(deos_node_id_t node_id);
     void seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms);

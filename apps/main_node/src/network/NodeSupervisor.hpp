@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MonitoredNode.hpp"
+#include "EcuSession.hpp"
 
 #include <deos/deos.h>
 #include <zephyr/kernel.h>
@@ -8,23 +8,26 @@
 #include <stdint.h>
 
 /**
- * @brief Coordinates DEOS critical-node discovery, subscription ACKs,
- *        arming readiness, and 2-stage self-recovery watchdog.
+ * @brief Supervises all critical vehicle ECUs on CAN-FD:
+ *        - Boot & STANDBY GET_STATE discovery (500 ms/node)
+ *        - Explicit SUBSCRIBE(HEARTBEAT) ACK handshake
+ *        - STANDBY -> READY arming readiness gate
+ *        - 2-stage self-recovery watchdog -> CRITICAL FAULT escalation
  *
- * Completely decoupled from MainApp: reads/escalates global state directly
- * via deos_state and delegates per-node invariants to MonitoredNode.
+ * Completely decoupled from MainApp: reads/escalates global state directly via
+ * deos_state and delegates per-ECU lifecycle invariants to EcuSession.
  */
-class NetworkMonitor {
+class NodeSupervisor {
 public:
-    using LinkState = MonitoredNode::LinkState;
-    using NodeStatus = MonitoredNode::Snapshot;
+    using LinkState = EcuSession::LinkState;
+    using NodeStatus = EcuSession::Snapshot;
 
     static constexpr size_t kCriticalNodeCount = 5U;
 
-    NetworkMonitor();
+    NodeSupervisor();
 
     /**
-     * @brief Initialize critical-node table and register DEOS RX handlers.
+     * @brief Initialize critical ECU sessions and register DEOS RX handlers.
      * Must be called after deos_init() and before deos_start().
      */
     void init();
@@ -45,7 +48,7 @@ public:
     bool are_all_critical_nodes_ready() const;
 
     /**
-     * @brief Thread-safe snapshot lookup for a tracked critical node.
+     * @brief Thread-safe status snapshot for a supervised critical ECU.
      */
     bool get_node_status(deos_node_id_t node_id, NodeStatus &out) const;
 
@@ -58,17 +61,17 @@ private:
     void on_get_state_response(const deos_message_t *msg);
     void on_subscribe_response(const deos_message_t *msg);
 
-    MonitoredNode *find_node_locked(deos_node_id_t node_id);
-    const MonitoredNode *find_node_locked(deos_node_id_t node_id) const;
+    EcuSession *find_session_locked(deos_node_id_t node_id);
+    const EcuSession *find_session_locked(deos_node_id_t node_id) const;
 
     static void execute_event_decision(deos_node_id_t node_id,
                                        deos_state_t global_state,
-                                       const MonitoredNode::EventDecision &decision,
+                                       const EcuSession::EventDecision &decision,
                                        deos_result_t sub_result = DEOS_RESULT_SUCCESS);
     static void send_get_state(deos_node_id_t node_id);
     static void send_heartbeat_subscribe(deos_node_id_t node_id);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
     mutable struct k_mutex lock_;
-    MonitoredNode nodes_[kCriticalNodeCount];
+    EcuSession sessions_[kCriticalNodeCount];
 };

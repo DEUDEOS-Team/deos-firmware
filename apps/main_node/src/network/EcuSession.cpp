@@ -1,12 +1,12 @@
-#include "MonitoredNode.hpp"
+#include "EcuSession.hpp"
 
 #include <deos/deos_state.h>
 
-MonitoredNode::MonitoredNode(deos_node_id_t node_id) {
+EcuSession::EcuSession(deos_node_id_t node_id) {
     reset(node_id);
 }
 
-void MonitoredNode::reset(deos_node_id_t node_id) {
+void EcuSession::reset(deos_node_id_t node_id) {
     node_id_ = node_id;
     link_ = LinkState::DISCOVERING;
     reported_state_ = DEOS_STATE_UNKNOWN;
@@ -16,11 +16,11 @@ void MonitoredNode::reset(deos_node_id_t node_id) {
     recovery_started_ms_ = 0;
 }
 
-void MonitoredNode::seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms) {
+void EcuSession::seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms) {
     last_probe_ms_ = now_ms - stagger_offset_ms;
 }
 
-const char *MonitoredNode::link_state_name(LinkState state) {
+const char *EcuSession::link_state_name(LinkState state) {
     switch (state) {
     case LinkState::DISCOVERING: return "DISCOVERING";
     case LinkState::SUBSCRIBING: return "SUBSCRIBING";
@@ -30,25 +30,25 @@ const char *MonitoredNode::link_state_name(LinkState state) {
     }
 }
 
-bool MonitoredNode::is_heartbeat_fresh(int64_t now_ms) const {
+bool EcuSession::is_heartbeat_fresh(int64_t now_ms) const {
     return (last_heartbeat_ms_ != 0) &&
            ((now_ms - last_heartbeat_ms_) <= kWatchdogTimeoutMs);
 }
 
-void MonitoredNode::transition_to_subscribed(int64_t now_ms) {
+void EcuSession::transition_to_subscribed(int64_t now_ms) {
     link_ = LinkState::SUBSCRIBED;
     last_heartbeat_ms_ = now_ms;
     recovery_started_ms_ = 0;
 }
 
-void MonitoredNode::transition_to_recovering(int64_t now_ms) {
+void EcuSession::transition_to_recovering(int64_t now_ms) {
     link_ = LinkState::RECOVERING;
     recovery_started_ms_ = now_ms;
     last_probe_ms_ = now_ms;
     last_subscribe_req_ms_ = 0;
 }
 
-void MonitoredNode::transition_to_discovering(int64_t now_ms, bool clear_reported_state) {
+void EcuSession::transition_to_discovering(int64_t now_ms, bool clear_reported_state) {
     link_ = LinkState::DISCOVERING;
     last_probe_ms_ = now_ms;
     last_subscribe_req_ms_ = 0;
@@ -59,7 +59,7 @@ void MonitoredNode::transition_to_discovering(int64_t now_ms, bool clear_reporte
     }
 }
 
-deos_state_t MonitoredNode::next_state_step(deos_state_t node_state, deos_state_t target_state) {
+deos_state_t EcuSession::next_state_step(deos_state_t node_state, deos_state_t target_state) {
     if (node_state == target_state ||
         node_state == DEOS_STATE_INIT ||
         node_state == DEOS_STATE_UNKNOWN ||
@@ -72,7 +72,7 @@ deos_state_t MonitoredNode::next_state_step(deos_state_t node_state, deos_state_
         return target_state;
     }
 
-    /* Multi-hop valid alignment (e.g. recovered node rebooted to STANDBY while global is ACTIVE) */
+    /* Multi-hop valid alignment (e.g. recovered ECU rebooted to STANDBY while global is ACTIVE) */
     if (node_state == DEOS_STATE_STANDBY && target_state == DEOS_STATE_ACTIVE) {
         return DEOS_STATE_READY;
     }
@@ -84,9 +84,9 @@ deos_state_t MonitoredNode::next_state_step(deos_state_t node_state, deos_state_
     return DEOS_STATE_UNKNOWN;
 }
 
-MonitoredNode::EventDecision MonitoredNode::on_get_state_response(deos_state_t reported_state,
-                                                                  deos_state_t global_state,
-                                                                  int64_t now_ms) {
+EcuSession::EventDecision EcuSession::on_get_state_response(deos_state_t reported_state,
+                                                            deos_state_t global_state,
+                                                            int64_t now_ms) {
     EventDecision decision{};
     decision.reported_state = reported_state;
     reported_state_ = reported_state;
@@ -100,7 +100,7 @@ MonitoredNode::EventDecision MonitoredNode::on_get_state_response(deos_state_t r
     case LinkState::DISCOVERING:
     case LinkState::SUBSCRIBING:
         if (reported_state == DEOS_STATE_INIT) {
-            /* Node still initializing: do NOT subscribe and do NOT force STANDBY */
+            /* ECU still initializing: do NOT subscribe and do NOT force STANDBY */
             link_ = LinkState::DISCOVERING;
             decision.waiting_in_init = true;
         } else if (reported_state == DEOS_STATE_STANDBY) {
@@ -111,7 +111,7 @@ MonitoredNode::EventDecision MonitoredNode::on_get_state_response(deos_state_t r
                 decision.send_subscribe = true;
             }
         } else if (global_state == DEOS_STATE_STANDBY) {
-            /* Node is running out-of-sync (e.g. Main rebooted); align back to STANDBY first */
+            /* ECU is running out-of-sync (e.g. Main rebooted); align back to STANDBY first */
             decision.enforce_state = next_state_step(reported_state, DEOS_STATE_STANDBY);
         }
         break;
@@ -136,9 +136,9 @@ MonitoredNode::EventDecision MonitoredNode::on_get_state_response(deos_state_t r
     return decision;
 }
 
-MonitoredNode::EventDecision MonitoredNode::on_subscribe_response(deos_result_t result,
-                                                                  deos_state_t global_state,
-                                                                  int64_t now_ms) {
+EcuSession::EventDecision EcuSession::on_subscribe_response(deos_result_t result,
+                                                            deos_state_t global_state,
+                                                            int64_t now_ms) {
     EventDecision decision{};
     decision.reported_state = reported_state_;
 
@@ -162,9 +162,9 @@ MonitoredNode::EventDecision MonitoredNode::on_subscribe_response(deos_result_t 
     return decision;
 }
 
-MonitoredNode::EventDecision MonitoredNode::on_heartbeat(deos_state_t reported_state,
-                                                         deos_state_t global_state,
-                                                         int64_t now_ms) {
+EcuSession::EventDecision EcuSession::on_heartbeat(deos_state_t reported_state,
+                                                   deos_state_t global_state,
+                                                   int64_t now_ms) {
     EventDecision decision{};
     decision.reported_state = reported_state;
     reported_state_ = reported_state;
@@ -180,7 +180,7 @@ MonitoredNode::EventDecision MonitoredNode::on_heartbeat(deos_state_t reported_s
     case LinkState::SUBSCRIBING:
         /*
          * Standalone HEARTBEAT never marks SUBSCRIBED (explicit SUBSCRIBE ACK required).
-         * If the node self-announces STANDBY, immediately request SUBSCRIBE(HEARTBEAT).
+         * If the ECU self-announces STANDBY, immediately request SUBSCRIBE(HEARTBEAT).
          */
         if (reported_state == DEOS_STATE_STANDBY &&
             (link_ != LinkState::SUBSCRIBING ||
@@ -212,7 +212,7 @@ MonitoredNode::EventDecision MonitoredNode::on_heartbeat(deos_state_t reported_s
     return decision;
 }
 
-MonitoredNode::TickAction MonitoredNode::tick(deos_state_t global_state, int64_t now_ms) {
+EcuSession::TickAction EcuSession::tick(deos_state_t global_state, int64_t now_ms) {
     switch (link_) {
     case LinkState::DISCOVERING:
         if (global_state == DEOS_STATE_STANDBY &&
@@ -253,13 +253,13 @@ MonitoredNode::TickAction MonitoredNode::tick(deos_state_t global_state, int64_t
     return TickAction::NONE;
 }
 
-bool MonitoredNode::is_ready_for_arming(int64_t now_ms) const {
+bool EcuSession::is_ready_for_arming(int64_t now_ms) const {
     return (link_ == LinkState::SUBSCRIBED) &&
            is_heartbeat_fresh(now_ms) &&
            (reported_state_ == DEOS_STATE_STANDBY);
 }
 
-MonitoredNode::Snapshot MonitoredNode::snapshot(int64_t now_ms) const {
+EcuSession::Snapshot EcuSession::snapshot(int64_t now_ms) const {
     return Snapshot{
         .node_id = node_id_,
         .link_state = link_,

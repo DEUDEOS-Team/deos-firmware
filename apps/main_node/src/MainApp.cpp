@@ -65,7 +65,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
 
     /* Arming gate: all critical nodes must be SUBSCRIBED and in STANDBY */
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
-        if (!network_monitor_.are_all_critical_nodes_ready()) {
+        if (!node_supervisor_.are_all_critical_nodes_ready()) {
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
             return -EACCES;
         }
@@ -109,7 +109,7 @@ bool MainApp::is_estop_triggered() const {
 }
 
 bool MainApp::are_all_critical_nodes_ready() const {
-    return network_monitor_.are_all_critical_nodes_ready();
+    return node_supervisor_.are_all_critical_nodes_ready();
 }
 
 int MainApp::init() {
@@ -145,7 +145,7 @@ int MainApp::init() {
     }
 
     /* Register subsystem handlers before starting transports or core */
-    network_monitor_.init();
+    node_supervisor_.init();
     lighting_controller_.register_handlers();
 
     /* Centralized state machine authority */
@@ -185,7 +185,7 @@ void MainApp::run() {
     LOG_INF("Main System Controller (Brain) loop started.");
 
     /* Start initial critical-node discovery while in INIT */
-    network_monitor_.begin_boot_discovery();
+    node_supervisor_.begin_boot_discovery();
 
     bool last_estop_state = safety_manager_.is_estop_triggered();
     if (last_estop_state) {
@@ -216,7 +216,7 @@ void MainApp::run() {
         deos_cal_tick();
 
         /* --- NETWORK MONITOR (500 ms discovery + 2-stage recovery watchdog) --- */
-        network_monitor_.tick();
+        node_supervisor_.tick();
 
         /* --- EXTERIOR LIGHTING CONTROLLER --- */
         lighting_controller_.update(get_state(), k_uptime_get_32());

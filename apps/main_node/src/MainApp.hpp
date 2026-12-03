@@ -5,7 +5,7 @@
 #include "calibration/CalibrationManager.hpp"
 #include "io/LightingController.hpp"
 #include "io/SafetyManager.hpp"
-#include "network/NetworkMonitor.hpp"
+#include "network/NodeSupervisor.hpp"
 #include "transport/TransportManager.hpp"
 
 class MainApp {
@@ -38,7 +38,7 @@ private:
     MainApp(const MainApp&) = delete;
     MainApp& operator=(const MainApp&) = delete;
 
-    NetworkMonitor network_monitor_;
+    NodeSupervisor node_supervisor_;
     LightingController lighting_controller_;
     SafetyManager safety_manager_;
     CalibrationManager calibration_manager_;

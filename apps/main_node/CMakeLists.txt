@@ -16,8 +16,8 @@ target_sources(app PRIVATE
     src/io/LightingController.cpp
     src/io/SafetyManager.cpp
     src/io/ImuSensor.cpp
-    src/network/MonitoredNode.cpp
-    src/network/NetworkMonitor.cpp
+    src/network/EcuSession.cpp
+    src/network/NodeSupervisor.cpp
     src/calibration/CalibrationManager.cpp
     src/transport/TransportManager.cpp
     src/transport/eth_textual.cpp
