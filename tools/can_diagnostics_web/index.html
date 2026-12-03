@@ -46,8 +46,11 @@
 
         <button type="button" class="btn btn-primary" id="btn-connect">Connect Serial</button>
         <button type="button" class="btn btn-secondary" id="btn-demo">Demo Bus</button>
+        <button type="button" class="btn btn-secondary" id="btn-import" title="Import .jsonl from SD card or convert .csv to JSONL">Import Log</button>
+        <input type="file" id="file-import" accept=".jsonl,.ndjson,.json,.csv" hidden>
         <button type="button" class="btn btn-ghost" id="btn-pause" disabled>Pause</button>
         <button type="button" class="btn btn-ghost" id="btn-clear">Clear</button>
+        <button type="button" class="btn btn-ghost" id="btn-export-jsonl">Export JSONL</button>
         <button type="button" class="btn btn-ghost" id="btn-export">Export CSV</button>
         <button type="button" class="btn btn-ghost" id="btn-wiring" title="Hardware wiring &amp; protocol info">Wiring</button>
       </div>
@@ -58,6 +61,21 @@
       <strong>Web Serial API unavailable in this browser.</strong>
       Use Chrome or Edge on <code>http://localhost</code> to connect to the STM32 USB-UART adapter.
       You can still click <strong>Demo Bus</strong> to explore the live dashboard.
+    </div>
+
+    <!-- Imported Log / Replay Bar (shown when a .jsonl or .csv file is loaded) -->
+    <div class="replay-bar" id="replay-bar" hidden>
+      <div class="replay-info">
+        <span class="badge badge-info" id="replay-format">JSONL</span>
+        <strong id="replay-filename">deos_log.jsonl</strong>
+        <span class="muted-text" id="replay-meta">0 frames</span>
+      </div>
+      <div class="replay-actions">
+        <button type="button" class="btn btn-ghost" id="btn-replay-all">Load All</button>
+        <button type="button" class="btn btn-ghost" id="btn-replay-1x">Replay 1&times;</button>
+        <button type="button" class="btn btn-ghost" id="btn-replay-5x">Replay 5&times;</button>
+        <button type="button" class="btn btn-ghost" id="btn-replay-stop" disabled>Stop</button>
+      </div>
     </div>
 
     <!-- KPI Strip -->
@@ -360,6 +378,7 @@
         <p>Plug a USB cable directly into the STM32 Nucleo <strong>User USB</strong> port (no external USB-TTL adapter needed). ST-Link USB remains dedicated to Zephyr debug logs:</p>
         <dl class="kv-dialog">
           <div><dt>Host Bridge (User USB)</dt><dd>USB CDC ACM (<code>zephyr_udc0</code> / <code>PA11-PA12</code>) on NUCLEO-H563ZI &amp; NUCLEO-H7A3ZI-Q</dd></div>
+          <div><dt>microSD Logger (SPI1)</dt><dd>Arduino <code>D10</code> (CS/PD14), <code>D11</code> (MOSI), <code>D12</code> (MISO), <code>D13</code> (SCK/PA5) &rarr; appends <code>/SD:/deos_log.jsonl</code> (auto-converts <code>/SD:/import.csv</code> on boot)</dd></div>
           <div><dt>CAN-FD (FDCAN1)</dt><dd><code>PD0</code> (RX), <code>PD1</code> (TX) &mdash; 500k nominal / 2M data (bidirectional active mode)</dd></div>
           <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
           <div><dt>CRC-16</dt><dd>CRC-16/CCITT-FALSE (<code>crc16_itu_t(0xFFFF, universal_frame, 9+N)</code>, little-endian).</dd></div>

@@ -10,6 +10,7 @@ project(deos_diagnosis_control_node)
 
 target_sources(app PRIVATE
     src/main.c
+    src/sd_logger.c
     ../../lib/deos_protocol/src/deos_frame.c
     ../../lib/deos_protocol/src/deos_codec.c
     ../../lib/deos_transport_can/src/deos_can_codec.c

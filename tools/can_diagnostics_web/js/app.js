@@ -23,6 +23,7 @@ import {
   stateName,
 } from './deos_protocol.js';
 import { DeosBusSimulator } from './simulator.js';
+import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js';
 
 const MAX_PACKETS = 1500;
 const MAX_VISIBLE_ROWS = 400;
@@ -69,6 +70,14 @@ const state = {
     reader: null,
     closing: false,
   },
+  replay: {
+    entries: [],
+    filename: '',
+    format: 'JSONL',
+    sessions: 1,
+    timer: null,
+    index: 0,
+  },
 };
 
 /* ---------------- DOM Refs ---------------- */
@@ -81,11 +90,23 @@ const els = {
   crcSelect: $('crc-select'),
   btnConnect: $('btn-connect'),
   btnDemo: $('btn-demo'),
+  btnImport: $('btn-import'),
+  fileImport: $('file-import'),
   btnPause: $('btn-pause'),
   btnClear: $('btn-clear'),
+  btnExportJsonl: $('btn-export-jsonl'),
   btnExport: $('btn-export'),
   btnWiring: $('btn-wiring'),
   serialWarn: $('serial-warn'),
+
+  replayBar: $('replay-bar'),
+  replayFormat: $('replay-format'),
+  replayFilename: $('replay-filename'),
+  replayMeta: $('replay-meta'),
+  btnReplayAll: $('btn-replay-all'),
+  btnReplay1x: $('btn-replay-1x'),
+  btnReplay5x: $('btn-replay-5x'),
+  btnReplayStop: $('btn-replay-stop'),
 
   kpiTotal: $('kpi-total'),
   kpiFps: $('kpi-fps'),
@@ -724,6 +745,112 @@ function clearAll() {
   scheduleRender();
 }
 
+function exportJsonl() {
+  if (state.packets.length === 0) return;
+  const content = serializeJsonl(state.packets);
+  const blob = new Blob([content], { type: 'application/x-ndjson;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `deos-can-capture-${new Date().toISOString().replaceAll(':', '-').slice(0, 19)}.jsonl`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function stopReplay() {
+  if (state.replay.timer) {
+    clearTimeout(state.replay.timer);
+    state.replay.timer = null;
+  }
+  els.btnReplayStop.disabled = true;
+}
+
+function appendReplayEntries(resetExisting = false) {
+  stopReplay();
+  if (state.replay.entries.length === 0) return;
+  if (resetExisting) clearAll();
+  parser.reset();
+  for (const entry of state.replay.entries) {
+    parser.feed(entry.wireBytes);
+  }
+  state.dirty.tableRebuild = true;
+  scheduleRender();
+}
+
+function startReplay(speedMultiplier) {
+  stopReplay();
+  if (state.replay.entries.length === 0) return;
+  clearAll();
+  parser.reset();
+  state.replay.index = 0;
+  els.btnReplayStop.disabled = false;
+
+  const step = () => {
+    const { entries, index } = state.replay;
+    if (index >= entries.length) {
+      stopReplay();
+      return;
+    }
+    const cur = entries[index];
+    parser.feed(cur.wireBytes);
+    state.replay.index = index + 1;
+
+    if (state.replay.index < entries.length) {
+      const next = entries[state.replay.index];
+      const rawDelta = Math.max(5, Math.min(1000, (next.tsMs - cur.tsMs) || 25));
+      const delay = Math.max(4, Math.round(rawDelta / speedMultiplier));
+      state.replay.timer = setTimeout(step, delay);
+    } else {
+      stopReplay();
+    }
+  };
+
+  step();
+}
+
+async function importLogFile(file) {
+  if (!file) return;
+  stopReplay();
+  if (state.mode === 'demo') {
+    simulator.stop();
+    state.mode = 'disconnected';
+  }
+  if (state.mode === 'serial') {
+    await disconnectSerial();
+  }
+  updateConnectionUi();
+
+  const text = await file.text();
+  const isCsv = file.name.toLowerCase().endsWith('.csv');
+
+  let jsonlText = text;
+  let csvSkipped = 0;
+  if (isCsv) {
+    // Convert CSV into canonical JSONL first before parsing into logs
+    const converted = csvToJsonl(text);
+    jsonlText = converted.jsonlText;
+    csvSkipped = converted.skipped;
+  }
+
+  const parsed = parseJsonlLog(jsonlText);
+  const totalSkipped = csvSkipped + parsed.skipped;
+
+  state.replay.entries = parsed.entries;
+  state.replay.filename = file.name;
+  state.replay.format = isCsv ? 'CSV → JSONL' : 'JSONL';
+  state.replay.sessions = parsed.sessions;
+
+  els.replayFormat.textContent = state.replay.format;
+  els.replayFilename.textContent = file.name;
+  const skipNote = totalSkipped > 0 ? ` (${totalSkipped} skipped)` : '';
+  const sessNote = parsed.sessions > 1 ? ` · ${parsed.sessions} sessions` : '';
+  els.replayMeta.textContent = `${parsed.entries.length.toLocaleString()} frames${sessNote}${skipNote}`;
+  els.replayBar.hidden = false;
+
+  // Append imported frames so existing logs stay preserved (click Clear to reset)
+  appendReplayEntries(false);
+}
+
 function exportCsv() {
   if (state.packets.length === 0) return;
   const header = 'id,timestamp,priority,source,destination,class,service,command,seq,len,summary,payload_hex\n';
@@ -804,8 +931,33 @@ function bindEvents() {
     updateConnectionUi();
   });
 
-  els.btnClear.addEventListener('click', clearAll);
+  els.btnClear.addEventListener('click', () => {
+    stopReplay();
+    clearAll();
+  });
+  els.btnExportJsonl.addEventListener('click', exportJsonl);
   els.btnExport.addEventListener('click', exportCsv);
+
+  // Import .jsonl / .csv log file (button + drag-and-drop)
+  els.btnImport.addEventListener('click', () => {
+    els.fileImport.value = '';
+    els.fileImport.click();
+  });
+  els.fileImport.addEventListener('change', () => {
+    const file = els.fileImport.files?.[0];
+    if (file) importLogFile(file);
+  });
+  document.addEventListener('dragover', (evt) => evt.preventDefault());
+  document.addEventListener('drop', (evt) => {
+    evt.preventDefault();
+    const file = evt.dataTransfer?.files?.[0];
+    if (file) importLogFile(file);
+  });
+
+  els.btnReplayAll.addEventListener('click', () => appendReplayEntries(true));
+  els.btnReplay1x.addEventListener('click', () => startReplay(1));
+  els.btnReplay5x.addEventListener('click', () => startReplay(5));
+  els.btnReplayStop.addEventListener('click', stopReplay);
 
   els.crcSelect.addEventListener('change', () => {
     parser.crcMode = els.crcSelect.value;

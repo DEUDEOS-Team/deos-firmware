@@ -270,6 +270,34 @@ select option {
   border-radius: 4px;
 }
 
+/* Imported Log / Replay Bar */
+.replay-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.replay-bar[hidden] {
+  display: none;
+}
+.replay-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+}
+.replay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* KPI Strip */
 .kpi-strip {
   display: grid;

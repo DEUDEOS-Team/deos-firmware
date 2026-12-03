@@ -270,15 +270,16 @@ Uses node-specific handlers and `deos_send_from_node` to represent each hosted B
 ### diagnosis_control_node
 
 ```yaml
-mode: bidirectional CAN-FD <-> User USB CDC ACM bridge (active CAN_MODE_FD)
+mode: bidirectional CAN-FD <-> User USB CDC ACM bridge + SPI microSD JSONL logger (active CAN_MODE_FD)
 transport: direct Zephyr CAN API + deos_can_codec + non-blocking interrupt-driven USB CDC ACM (ring_buf, no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 bridge_uart: cdc_acm_uart0 on zephyr_udc0 (alias bridge-uart); ST-Link USART3 kept for Zephyr LOG_* console
+sd_storage: FATFS over SPI1 (Arduino D10-D13, zephyr,sdhc-spi-slot), appends to /SD:/deos_log.jsonl across reboots and auto-converts /SD:/import.csv -> JSONL on boot
 wire_format: "[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi] with crc16_itu_t(0xFFFF, ...)"
-web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard)
+web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard + .jsonl/.csv import, conversion & replay)
 ```
 
-Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`.
+Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`. An optional non-blocking `sd_logger` thread (`src/sd_logger.c`) converts any `/SD:/import.csv` into JSONL on boot (logging imported rows and renaming to `import.csv.done`), writes a `session_start` marker, and appends both `rx` and `tx` DEOS frames as JSONL lines to `/SD:/deos_log.jsonl`.
 
 ### incomplete_or_test_apps
 

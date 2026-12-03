@@ -11,6 +11,7 @@
 #include <zephyr/sys/ring_buffer.h>
 #include <deos/deos_can.h>
 #include <deos/deos_frame.h>
+#include "sd_logger.h"
 
 LOG_MODULE_REGISTER(diagnosis_control_node, LOG_LEVEL_DBG);
 
@@ -257,6 +258,7 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
                     }
                     else
                     {
+                        sd_logger_enqueue(&msg, true);
                         LOG_DBG("HOST->CAN | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X len=%u",
                                 msg.source, msg.destination, msg.message_class,
                                 msg.service, msg.command, msg.payload_len);
@@ -339,8 +341,11 @@ int main(void)
                     HOST_RX_THREAD_PRIO, 0, K_NO_WAIT);
     k_thread_name_set(&host_rx_thread_data, "host_rx");
 
-    LOG_INF("DEOS bidirectional CAN-FD <-> USB CDC ACM bridge started (CAN=%s, CDC=%s)",
-            can_dev->name, uart_bridge->name);
+    /* Optional SPI microSD JSONL logger (non-fatal if no card is inserted) */
+    (void)sd_logger_init();
+
+    LOG_INF("DEOS bidirectional CAN-FD <-> USB CDC ACM bridge started (CAN=%s, CDC=%s, SD=%s)",
+            can_dev->name, uart_bridge->name, sd_logger_is_active() ? "on" : "off");
 
     struct can_frame frame;
     deos_message_t msg;
@@ -364,6 +369,7 @@ int main(void)
 
             if (deos_can_decode_frame(&frame, &msg) == 0)
             {
+                sd_logger_enqueue(&msg, false);
                 int msg_len = deos_frame_encode(&msg, buf, sizeof(buf));
 
                 LOG_DBG("CAN->HOST | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X seq=%u len=%u",

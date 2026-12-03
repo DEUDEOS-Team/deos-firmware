@@ -27,3 +27,28 @@
 		label = "DEOS Bridge CDC-ACM";
 	};
 };
+
+/*
+ * microSD Card Module (SPI1 / Arduino R3 D10-D13):
+ *   CS:   PD14 (D10)
+ *   MOSI: PA7  (D11)
+ *   MISO: PA6  (D12)
+ *   SCK:  PA5  (D13)
+ */
+&spi1 {
+	status = "okay";
+
+	sdhc0: sdhc@0 {
+		compatible = "zephyr,sdhc-spi-slot";
+		reg = <0>;
+		status = "okay";
+
+		mmc {
+			compatible = "zephyr,sdmmc-disk";
+			disk-name = "SD";
+			status = "okay";
+		};
+
+		spi-max-frequency = <12000000>;
+	};
+};
