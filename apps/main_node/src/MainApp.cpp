@@ -1,4 +1,5 @@
 #include "MainApp.hpp"
+#include "AppConfig.hpp"
 
 #include <deos/deos_cal.h>
 #include <deos/deos_fault.h>
@@ -231,7 +232,7 @@ void MainApp::run() {
         /* --- HARDWARE WATCHDOG FEED --- */
         hw_watchdog_.feed();
 
-        /* Sleep up to 10 ms, waking immediately (<1 ms) on any E-STOP EXTI edge */
-        estop_switch_.wait_for_edge(10U);
+        /* Sleep up to kMainLoopPeriodMs, waking immediately (<1 ms) on any E-STOP EXTI edge */
+        estop_switch_.wait_for_edge(AppConfig::kMainLoopPeriodMs);
     }
 }

@@ -1,4 +1,5 @@
 #include "TransportManager.hpp"
+#include "../AppConfig.hpp"
 #include "uart_lora.hpp"
 
 #include <deos/deos_can.h>
@@ -8,10 +9,7 @@ LOG_MODULE_DECLARE(main_node_app);
 
 namespace {
 
-constexpr const char *kRpiPeerIpv4     = "192.168.1.20";
-constexpr uint16_t    kTextualUdpPort  = 5000U;
-constexpr uint16_t    kRosBridgeUdpPort = 5001U;
-constexpr size_t      kEthStackSize    = 2048U;
+constexpr size_t kEthStackSize = 2048U;
 
 K_KERNEL_STACK_DEFINE(eth_txt_tx_stack, kEthStackSize);
 K_KERNEL_STACK_DEFINE(eth_txt_rx_stack, kEthStackSize);
@@ -29,8 +27,8 @@ TransportManager::TransportManager()
           .label = "Textual",
           .tx_thread_name = "eth_txt_tx",
           .rx_thread_name = "eth_txt_rx",
-          .peer_ipv4 = kRpiPeerIpv4,
-          .port = kTextualUdpPort,
+          .peer_ipv4 = AppConfig::kRpiPeerIpv4,
+          .port = AppConfig::kTextualUdpPort,
           .tx_stack = eth_txt_tx_stack,
           .tx_stack_size = K_KERNEL_STACK_SIZEOF(eth_txt_tx_stack),
           .rx_stack = eth_txt_rx_stack,
@@ -44,8 +42,8 @@ TransportManager::TransportManager()
           .label = "ROS Bridge",
           .tx_thread_name = "eth_ros_tx",
           .rx_thread_name = "eth_ros_rx",
-          .peer_ipv4 = kRpiPeerIpv4,
-          .port = kRosBridgeUdpPort,
+          .peer_ipv4 = AppConfig::kRpiPeerIpv4,
+          .port = AppConfig::kRosBridgeUdpPort,
           .tx_stack = eth_ros_tx_stack,
           .tx_stack_size = K_KERNEL_STACK_SIZEOF(eth_ros_tx_stack),
           .rx_stack = eth_ros_rx_stack,

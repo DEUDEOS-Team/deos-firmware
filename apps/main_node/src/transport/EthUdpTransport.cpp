@@ -1,4 +1,5 @@
 #include "EthUdpTransport.hpp"
+#include "../AppConfig.hpp"
 
 #include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
@@ -173,7 +174,7 @@ int EthUdpTransport::init() {
     /* Bound TX wait so a down link never stalls the TX worker thread indefinitely */
     struct timeval snd_tv{};
     snd_tv.tv_sec = 0;
-    snd_tv.tv_usec = 50000; /* 50 ms */
+    snd_tv.tv_usec = AppConfig::kUdpSendTimeoutUs;
     (void)zsock_setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof(snd_tv));
 
     const int rc = deos_router_register_transport(cfg_.transport_id, cfg_.router_tx_trampoline);

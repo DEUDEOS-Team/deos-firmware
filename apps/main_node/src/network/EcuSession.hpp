@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../AppConfig.hpp"
 #include <deos/deos.h>
 #include <stdint.h>
 
@@ -16,7 +17,7 @@ public:
         DISCOVERING = 0, /* Not subscribed; polled via GET_STATE in STANDBY */
         SUBSCRIBING,     /* SUBSCRIBE(HEARTBEAT) sent; awaiting RESPONSE ACK */
         SUBSCRIBED,      /* SUBSCRIBE ACK confirmed; monitored by heartbeat watchdog */
-        RECOVERING,      /* Heartbeat missed (>750 ms); 1000 ms self-recovery window */
+        RECOVERING,      /* Heartbeat missed (>kWatchdogTimeoutMs); self-recovery window active */
     };
 
     struct Snapshot {
@@ -46,13 +47,13 @@ public:
         RAISE_CRITICAL_TIMEOUT_FAULT,
     };
 
-    static constexpr uint16_t kHeartbeatIntervalMs     = 250U;
-    static constexpr int64_t  kDiscoveryPollMs         = 500;
-    static constexpr int64_t  kSubscribeAckTimeoutMs   = 250;
-    static constexpr int64_t  kSubscribeMinRetryMs     = 200;
-    static constexpr int64_t  kWatchdogTimeoutMs       = 750;
-    static constexpr int64_t  kRecoveryWindowMs        = 1000;
-    static constexpr int64_t  kRecoveryProbeIntervalMs = 250;
+    static constexpr uint16_t kHeartbeatIntervalMs     = AppConfig::kEcuHeartbeatIntervalMs;
+    static constexpr int64_t  kDiscoveryPollMs         = AppConfig::kEcuDiscoveryPollMs;
+    static constexpr int64_t  kSubscribeAckTimeoutMs   = AppConfig::kEcuSubscribeAckTimeoutMs;
+    static constexpr int64_t  kSubscribeMinRetryMs     = AppConfig::kEcuSubscribeMinRetryMs;
+    static constexpr int64_t  kWatchdogTimeoutMs       = AppConfig::kEcuWatchdogTimeoutMs;
+    static constexpr int64_t  kRecoveryWindowMs        = AppConfig::kEcuRecoveryWindowMs;
+    static constexpr int64_t  kRecoveryProbeIntervalMs = AppConfig::kEcuRecoveryProbeIntervalMs;
 
     explicit EcuSession(deos_node_id_t node_id = DEOS_NODE_INVALID);
 

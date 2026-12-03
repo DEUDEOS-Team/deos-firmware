@@ -353,15 +353,17 @@ void NodeSupervisor::tick() {
             break;
 
         case EcuSession::TickAction::START_RECOVERY_PROBE:
-            LOG_WRN("[WATCHDOG] ECU %s (0x%02X) heartbeat lost (>%lld ms) -> 1000 ms self-recovery probe",
+            LOG_WRN("[WATCHDOG] ECU %s (0x%02X) heartbeat lost (>%lld ms) -> %lld ms self-recovery probe",
                     deos_node_name(actions[i].node_id), actions[i].node_id,
-                    static_cast<long long>(EcuSession::kWatchdogTimeoutMs));
+                    static_cast<long long>(EcuSession::kWatchdogTimeoutMs),
+                    static_cast<long long>(EcuSession::kRecoveryWindowMs));
             send_get_state(actions[i].node_id);
             break;
 
         case EcuSession::TickAction::RAISE_CRITICAL_TIMEOUT_FAULT:
-            LOG_ERR("!!! ECU WATCHDOG CRITICAL FAULT !!! %s (0x%02X) failed 1000 ms recovery -> FAULT",
-                    deos_node_name(actions[i].node_id), actions[i].node_id);
+            LOG_ERR("!!! ECU WATCHDOG CRITICAL FAULT !!! %s (0x%02X) failed %lld ms recovery -> FAULT",
+                    deos_node_name(actions[i].node_id), actions[i].node_id,
+                    static_cast<long long>(EcuSession::kRecoveryWindowMs));
             /*
              * Raises CRITICAL fault -> deos_core automatically transitions MAIN_STM32 to FAULT
              * (never SAFE) and emits PRIO_EMERGENCY GLOBAL_BROADCAST SET_STATE(FAULT).

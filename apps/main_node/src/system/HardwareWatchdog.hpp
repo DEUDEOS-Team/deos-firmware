@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../AppConfig.hpp"
 #include <zephyr/device.h>
 #include <stdint.h>
 
@@ -37,7 +38,7 @@ public:
     void feed();
 
 private:
-    static constexpr uint32_t kTimeoutMs = 500U;
+    static constexpr uint32_t kTimeoutMs = AppConfig::kHardwareWatchdogTimeoutMs;
 
     const struct device *wdt_dev_ = nullptr;
     int channel_id_ = -1;
