@@ -213,7 +213,7 @@ void MainApp::run() {
     const int wdt_rc = hw_watchdog_.start();
     if (wdt_rc != 0) {
         LOG_ERR("Hardware IWDG failed to start (%d); arming blocked until resolved", wdt_rc);
-        deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+        deos_fault_raise(DEOS_FAULT_WATCHDOG_INIT_FAILED, DEOS_FAULT_SEVERITY_ERROR);
     }
 
     while (1) {

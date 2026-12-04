@@ -1,5 +1,6 @@
 #include "AccessPolicy.hpp"
 
+#include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
 #include <zephyr/logging/log.h>
@@ -177,6 +178,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
         LOG_WRN("[ACL] Source spoofing blocked: %s (0x%02X) is not permitted on %s",
                 deos_node_name(msg->source), msg->source,
                 deos_transport_name(incoming_transport));
+        deos_fault_raise(DEOS_FAULT_ROUTER_SOURCE_SPOOFING, DEOS_FAULT_SEVERITY_WARNING);
         return -EPERM;
     }
 
@@ -189,6 +191,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                 deos_node_name(msg->destination), msg->destination,
                 deos_service_name(msg->service),
                 deos_command_name(msg->service, msg->command), msg->command);
+        deos_fault_raise(DEOS_FAULT_ROUTER_ACCESS_DENIED, DEOS_FAULT_SEVERITY_WARNING);
         return -EACCES;
     }
 

@@ -369,7 +369,7 @@ void NodeSupervisor::tick() {
     if (autonomy_timed_out) {
         LOG_ERR("!!! AUTONOMY WATCHDOG CRITICAL FAULT !!! ROS_BRIDGE silent >%lld ms in ACTIVE -> FAULT",
                 static_cast<long long>(kAutonomyTimeoutMs));
-        deos_fault_raise(DEOS_FAULT_COMMUNICATION_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+        deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
     }
 
     for (size_t i = 0; i < action_count; i++) {
