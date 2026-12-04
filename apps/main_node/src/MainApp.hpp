@@ -40,7 +40,7 @@ private:
                                 deos_node_id_t requester,
                                 bool from_global_broadcast,
                                 void *ctx);
-    static void autonomy_rx_activity_cb(int64_t now_ms, void *ctx);
+    static void autonomy_rx_activity_cb(const deos_message_t &msg, int64_t now_ms, void *ctx);
 
     int validate_state_transition(deos_state_t current_state,
                                   deos_state_t requested_state,

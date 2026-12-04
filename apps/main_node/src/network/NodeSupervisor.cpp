@@ -297,15 +297,42 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     execute_event_decision(msg->source, global_state, decision);
 }
 
-void NodeSupervisor::notify_autonomy_activity(int64_t now_ms) {
-    if (deos_state_get() != DEOS_STATE_ACTIVE) {
+bool NodeSupervisor::is_autonomy_liveness_message(const deos_message_t &msg) {
+    /* Active vehicle actuation commands from autonomy */
+    if (msg.message_class == DEOS_CLASS_COMMAND) {
+        return (msg.service == DEOS_SERVICE_TRACTION ||
+                msg.service == DEOS_SERVICE_STEERING ||
+                msg.service == DEOS_SERVICE_BRAKE);
+    }
+
+    /* Dedicated autonomy node heartbeat */
+    if (msg.message_class == DEOS_CLASS_NETWORK &&
+        msg.service == DEOS_SERVICE_SYSTEM &&
+        msg.command == DEOS_CMD_SYSTEM_HEARTBEAT) {
+        return true;
+    }
+
+    return false;
+}
+
+void NodeSupervisor::notify_autonomy_activity(const deos_message_t &msg, int64_t now_ms) {
+    if (deos_state_get() != DEOS_STATE_ACTIVE || !is_autonomy_liveness_message(msg)) {
         return;
     }
 
+    bool newly_armed = false;
     k_mutex_lock(&lock_, K_FOREVER);
-    autonomy_active_ = true;
+    if (!autonomy_active_) {
+        autonomy_active_ = true;
+        newly_armed = true;
+    }
     last_autonomy_rx_ms_ = now_ms;
     k_mutex_unlock(&lock_);
+
+    if (newly_armed) {
+        LOG_INF("Autonomy watchdog armed in ACTIVE mode (owner=ROS_BRIDGE, srv=%s, cmd=0x%02X)",
+                deos_service_name(msg.service), msg.command);
+    }
 }
 
 void NodeSupervisor::tick() {

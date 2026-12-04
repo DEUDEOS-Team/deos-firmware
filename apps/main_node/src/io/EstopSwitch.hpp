@@ -23,7 +23,12 @@ public:
     int init();
 
     /**
-     * @brief Read live physical E-STOP switch state.
+     * @brief True once the E-STOP GPIO hardware has been initialized successfully.
+     */
+    bool is_ready() const { return ready_; }
+
+    /**
+     * @brief Read live physical E-STOP switch state (fail-safe: returns true on uninitialized/read error).
      */
     bool is_triggered() const;
 
@@ -40,4 +45,6 @@ private:
     struct gpio_dt_spec pin_;
     struct gpio_callback cb_data_{};
     struct k_sem edge_sem_{};
+    bool ready_ = false;
+    mutable bool read_fault_logged_ = false;
 };

@@ -15,7 +15,7 @@
  */
 class TransportManager {
 public:
-    using AutonomyRxCallback = void (*)(int64_t now_ms, void *ctx);
+    using AutonomyRxCallback = void (*)(const deos_message_t &msg, int64_t now_ms, void *ctx);
 
     TransportManager();
     TransportManager(const TransportManager&) = delete;
@@ -38,7 +38,7 @@ private:
     static int eth_textual_tx_cb(const deos_message_t *msg);
     static int eth_ros_bridge_tx_cb(const deos_message_t *msg);
     static int uart_lora_tx_cb(const deos_message_t *msg);
-    static void ros_bridge_rx_cb(int64_t now_ms, void *ctx);
+    static void ros_bridge_rx_cb(const deos_message_t &msg, int64_t now_ms, void *ctx);
 
     static TransportManager *s_instance_;
 

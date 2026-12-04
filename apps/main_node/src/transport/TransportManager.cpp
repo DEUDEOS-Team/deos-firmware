@@ -67,10 +67,10 @@ int TransportManager::uart_lora_tx_cb(const deos_message_t *msg) {
     return s_instance_ ? s_instance_->uart_lora_.send(msg) : -ENODEV;
 }
 
-void TransportManager::ros_bridge_rx_cb(int64_t now_ms, void *ctx) {
+void TransportManager::ros_bridge_rx_cb(const deos_message_t &msg, int64_t now_ms, void *ctx) {
     auto *self = static_cast<TransportManager *>(ctx);
     if (self && self->autonomy_rx_cb_) {
-        self->autonomy_rx_cb_(now_ms, self->autonomy_rx_ctx_);
+        self->autonomy_rx_cb_(msg, now_ms, self->autonomy_rx_ctx_);
     }
 }
 

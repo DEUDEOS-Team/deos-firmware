@@ -40,10 +40,12 @@ public:
     void begin_boot_discovery();
 
     /**
-     * @brief Notify supervisor of valid traffic from ROS_BRIDGE (autonomy PC).
-     * Used to arm the ACTIVE-mode autonomy deadman watchdog only when autonomy is engaged.
+     * @brief Notify supervisor of a decoded frame received on the ROS_BRIDGE channel.
+     * Only active driving commands (TRACTION/STEERING/BRAKE) or HEARTBEAT frames
+     * arm and refresh the ACTIVE-mode autonomy deadman watchdog; passive queries
+     * (PING/GET_STATE/etc.) do not keep the watchdog alive.
      */
-    void notify_autonomy_activity(int64_t now_ms);
+    void notify_autonomy_activity(const deos_message_t &msg, int64_t now_ms);
 
     /**
      * @brief Periodic supervisor tick (called from main loop).
@@ -76,6 +78,7 @@ private:
                                        deos_state_t global_state,
                                        const EcuSession::EventDecision &decision,
                                        deos_result_t sub_result = DEOS_RESULT_SUCCESS);
+    static bool is_autonomy_liveness_message(const deos_message_t &msg);
     static void send_get_state(deos_node_id_t node_id);
     static void send_heartbeat_subscribe(deos_node_id_t node_id, uint16_t interval_ms);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);

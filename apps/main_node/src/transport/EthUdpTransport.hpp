@@ -28,7 +28,7 @@ public:
         size_t tx_stack_size;
         k_thread_stack_t *rx_stack;
         size_t rx_stack_size;
-        void (*on_valid_rx_cb)(int64_t now_ms, void *ctx);
+        void (*on_valid_rx_cb)(const deos_message_t &msg, int64_t now_ms, void *ctx);
         void *on_valid_rx_ctx;
     };
 

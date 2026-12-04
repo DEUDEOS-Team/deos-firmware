@@ -1,6 +1,7 @@
 #include "HardwareWatchdog.hpp"
 
 #include <deos/deos_fault.h>
+#include <errno.h>
 #include <zephyr/logging/log.h>
 
 #if defined(CONFIG_WATCHDOG)
@@ -22,13 +23,18 @@ int HardwareWatchdog::init() {
     }
 #endif
 
-#if defined(CONFIG_WATCHDOG) && DT_NODE_HAS_STATUS(DT_ALIAS(watchdog0), okay)
+#if defined(CONFIG_WATCHDOG)
+#if DT_NODE_HAS_STATUS(DT_ALIAS(watchdog0), okay)
     const struct device *wdt = DEVICE_DT_GET(DT_ALIAS(watchdog0));
-    if (device_is_ready(wdt)) {
-        wdt_dev_ = wdt;
-    } else {
-        LOG_WRN("Hardware IWDG device is not ready");
+    if (!device_is_ready(wdt)) {
+        LOG_ERR("Hardware IWDG device is not ready");
+        return -ENODEV;
     }
+    wdt_dev_ = wdt;
+#else
+    LOG_ERR("CONFIG_WATCHDOG enabled but 'watchdog0' devicetree alias is missing");
+    return -ENODEV;
+#endif
 #endif
 
     return 0;
@@ -41,10 +47,14 @@ void HardwareWatchdog::report_boot_reset_cause() const {
     }
 }
 
-void HardwareWatchdog::start() {
+int HardwareWatchdog::start() {
 #if defined(CONFIG_WATCHDOG)
-    if (!wdt_dev_ || started_) {
-        return;
+    if (started_) {
+        return 0;
+    }
+    if (!wdt_dev_) {
+        LOG_ERR("Cannot start hardware IWDG: device not initialized");
+        return -ENODEV;
     }
 
     struct wdt_timeout_cfg cfg = {};
@@ -56,18 +66,21 @@ void HardwareWatchdog::start() {
     channel_id_ = wdt_install_timeout(wdt_dev_, &cfg);
     if (channel_id_ < 0) {
         LOG_ERR("Failed to install hardware watchdog timeout: %d", channel_id_);
-        return;
+        return channel_id_;
     }
 
     const int rc = wdt_setup(wdt_dev_, WDT_OPT_PAUSE_HALTED_BY_DBG);
     if (rc != 0) {
         LOG_ERR("Failed to start hardware watchdog: %d", rc);
         channel_id_ = -1;
-        return;
+        return rc;
     }
 
     started_ = true;
     LOG_INF("Hardware IWDG started (timeout=%u ms)", kTimeoutMs);
+    return 0;
+#else
+    return 0;
 #endif
 }
 

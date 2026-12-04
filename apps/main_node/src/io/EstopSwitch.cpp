@@ -5,10 +5,18 @@
 
 LOG_MODULE_DECLARE(main_node_app);
 
-#define ESTOP_SW_NODE DT_ALIAS(sw0)
-
-#if !DT_NODE_HAS_STATUS(ESTOP_SW_NODE, okay)
-#error "Unsupported board: sw0 devicetree alias is not defined"
+/*
+ * Prefer a dedicated vehicle 'estop' devicetree alias when defined.
+ * Fall back to 'sw0' (Nucleo user button) only for bench/development builds.
+ */
+#if DT_NODE_HAS_STATUS(DT_ALIAS(estop), okay)
+#define ESTOP_SW_NODE            DT_ALIAS(estop)
+#define ESTOP_USING_DEV_FALLBACK 0
+#elif DT_NODE_HAS_STATUS(DT_ALIAS(sw0), okay)
+#define ESTOP_SW_NODE            DT_ALIAS(sw0)
+#define ESTOP_USING_DEV_FALLBACK 1
+#else
+#error "Unsupported board: neither 'estop' nor 'sw0' devicetree alias is defined"
 #endif
 
 EstopSwitch::EstopSwitch()
@@ -26,8 +34,15 @@ void EstopSwitch::edge_isr_cb(const struct device *port,
 }
 
 int EstopSwitch::init() {
+    ready_ = false;
+    read_fault_logged_ = false;
+
+#if ESTOP_USING_DEV_FALLBACK
+    LOG_WRN("E-STOP using dev-board fallback alias 'sw0'; define dedicated 'estop' alias for vehicle hardware");
+#endif
+
     if (!gpio_is_ready_dt(&pin_)) {
-        LOG_ERR("E-STOP GPIO device %s is not ready", pin_.port->name);
+        LOG_ERR("E-STOP GPIO device %s is not ready", pin_.port ? pin_.port->name : "null");
         return -ENODEV;
     }
 
@@ -52,11 +67,28 @@ int EstopSwitch::init() {
         }
     }
 
+    ready_ = true;
     return 0;
 }
 
 bool EstopSwitch::is_triggered() const {
-    return gpio_pin_get_dt(&pin_) > 0;
+    if (!ready_) {
+        /* Fail-safe: uninitialized E-STOP hardware is treated as triggered */
+        return true;
+    }
+
+    const int val = gpio_pin_get_dt(&pin_);
+    if (val < 0) {
+        /* Fail-safe: GPIO read error must never be treated as E-STOP released */
+        if (!read_fault_logged_) {
+            LOG_ERR("E-STOP GPIO read error (%d) -> fail-safe TRIGGERED", val);
+            read_fault_logged_ = true;
+        }
+        return true;
+    }
+
+    read_fault_logged_ = false;
+    return val > 0;
 }
 
 void EstopSwitch::wait_for_edge(uint32_t timeout_ms) {

@@ -118,7 +118,10 @@ void EthUdpTransport::rx_thread() {
             k_mutex_unlock(&rx_ts_lock_);
 
             if (cfg_.on_valid_rx_cb) {
-                cfg_.on_valid_rx_cb(now, cfg_.on_valid_rx_ctx);
+                deos_message_t decoded{};
+                if (deos_frame_decode(rx_buf + 1, rx_len, &decoded) == 0) {
+                    cfg_.on_valid_rx_cb(decoded, now, cfg_.on_valid_rx_ctx);
+                }
             }
         }
     }

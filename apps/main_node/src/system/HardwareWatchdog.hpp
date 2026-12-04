@@ -29,13 +29,19 @@ public:
 
     /**
      * @brief Arm the hardware IWDG timer (call right before entering the supervisor loop).
+     * @return 0 on success, negative errno on failure.
      */
-    void start();
+    int start();
 
     /**
      * @brief Feed the hardware IWDG from the supervisor loop.
      */
     void feed();
+
+    /**
+     * @brief True once the hardware IWDG timer is actively running.
+     */
+    bool is_active() const { return started_; }
 
 private:
     static constexpr uint32_t kTimeoutMs = AppConfig::kHardwareWatchdogTimeoutMs;

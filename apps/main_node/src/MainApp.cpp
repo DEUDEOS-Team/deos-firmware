@@ -38,10 +38,10 @@ void MainApp::state_change_cb(deos_state_t old_state,
     app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
 }
 
-void MainApp::autonomy_rx_activity_cb(int64_t now_ms, void *ctx) {
+void MainApp::autonomy_rx_activity_cb(const deos_message_t &msg, int64_t now_ms, void *ctx) {
     auto *sup = static_cast<NodeSupervisor *>(ctx);
     if (sup) {
-        sup->notify_autonomy_activity(now_ms);
+        sup->notify_autonomy_activity(msg, now_ms);
     }
 }
 
@@ -59,17 +59,23 @@ int MainApp::validate_state_transition(deos_state_t current_state,
         }
     }
 
-    /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed */
-    if (estop_switch_.is_triggered() &&
+    /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed or faulted */
+    if ((!estop_switch_.is_ready() || estop_switch_.is_triggered()) &&
         requested_state != DEOS_STATE_SAFE &&
         requested_state != DEOS_STATE_FAULT) {
-        LOG_WRN("Transition to %s rejected: physical E-STOP is active",
+        LOG_WRN("Transition to %s rejected: physical E-STOP is active or uninitialized",
                 deos_state_name(requested_state));
         return -EACCES;
     }
 
-    /* Arming gate: all critical nodes must be SUBSCRIBED and in STANDBY */
+    /* Arming gate: safety hardware (IWDG) and all critical ECUs must be ready */
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
+#if defined(CONFIG_WATCHDOG)
+        if (!hw_watchdog_.is_active()) {
+            LOG_ERR("STANDBY -> READY rejected: hardware IWDG is not active");
+            return -EACCES;
+        }
+#endif
         if (!node_supervisor_.are_all_critical_nodes_ready()) {
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
             return -EACCES;
@@ -204,7 +210,11 @@ void MainApp::run() {
     }
 
     /* Arm STM32 hardware IWDG right before entering supervisor loop */
-    hw_watchdog_.start();
+    const int wdt_rc = hw_watchdog_.start();
+    if (wdt_rc != 0) {
+        LOG_ERR("Hardware IWDG failed to start (%d); arming blocked until resolved", wdt_rc);
+        deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+    }
 
     while (1) {
         const bool estop_pressed = estop_switch_.is_triggered();
