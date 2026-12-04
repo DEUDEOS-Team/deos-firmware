@@ -69,7 +69,7 @@ bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
     }
 }
 
-bool AccessPolicy::is_emergency_stop_state_cmd(const deos_message_t &msg) {
+bool AccessPolicy::is_emergency_fault_state_cmd(const deos_message_t &msg) {
     if (msg.service != DEOS_SERVICE_SYSTEM ||
         msg.command != DEOS_CMD_SYSTEM_SET_STATE ||
         msg.payload_len != 1U) {
@@ -79,8 +79,20 @@ bool AccessPolicy::is_emergency_stop_state_cmd(const deos_message_t &msg) {
         msg.message_class != DEOS_CLASS_REQUEST) {
         return false;
     }
-    const auto target_state = static_cast<deos_state_t>(msg.payload[0]);
-    return (target_state == DEOS_STATE_SAFE || target_state == DEOS_STATE_FAULT);
+    return (static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_FAULT);
+}
+
+bool AccessPolicy::is_safe_state_cmd(const deos_message_t &msg) {
+    if (msg.service != DEOS_SERVICE_SYSTEM ||
+        msg.command != DEOS_CMD_SYSTEM_SET_STATE ||
+        msg.payload_len != 1U) {
+        return false;
+    }
+    if (msg.message_class != DEOS_CLASS_COMMAND &&
+        msg.message_class != DEOS_CLASS_REQUEST) {
+        return false;
+    }
+    return (static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_SAFE);
 }
 
 bool AccessPolicy::is_parameter_write_cmd(uint8_t command) {
@@ -102,9 +114,14 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
         return false;
     }
 
-    /* Fail-safe exception: any authenticated vehicle/operator/autonomy node may command SAFE/FAULT */
-    if (is_emergency_stop_state_cmd(msg)) {
+    /* Fail-safe exception: any authenticated node may force FAULT */
+    if (is_emergency_fault_state_cmd(msg)) {
         return true;
+    }
+
+    /* SAFE state is strictly operator-only (autonomy and ECUs may only raise FAULT) */
+    if (is_safe_state_cmd(msg)) {
+        return (role == Role::OPERATOR);
     }
 
     /* Passive telemetry, responses, events, and network health frames are allowed for all valid roles */
