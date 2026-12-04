@@ -191,7 +191,7 @@ TRACTION..BMS_GATEWAY: CAN_FD
 otherwise: UNKNOWN/drop
 ```
 
-Invariant: Split Horizon. A received packet is not forwarded back to its ingress transport. Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress. `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport.
+Invariant: Split Horizon. A received packet is not forwarded back to its ingress transport. Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
 
 Broadcast intent:
 
@@ -204,7 +204,7 @@ Broadcast intent:
 
 - Implementation: `lib/deos_transport_can/src/deos_can_transport.c` and `deos_can_codec.c`.
 - RX ISR only queues `struct can_frame`; RX worker decodes and feeds core.
-- TX API queues `deos_message_t` with `K_NO_WAIT`; TX worker performs `can_send` with a bounded timeout.
+- TX API queues `deos_message_t` with `K_NO_WAIT` into dual queues: a dedicated 8-slot `DEOS_PRIO_EMERGENCY` priority queue (drained strictly first by `can_tx_thread`, evicting oldest emergency frame on saturation so latest `SAFE`/`FAULT` wins) and a 16-slot normal FIFO queue; TX worker performs `can_send` with bounded timeout (250 ms emergency, 100 ms normal).
 - Router installs promiscuous extended-ID filter. Endpoint installs filters for local node(s) and broadcasts; verify implementation when adding hosted nodes.
 - `deos_can_transport_init` registers the router callback and currently calls `deos_can_transport_start` itself. Some apps call `deos_can_transport_start` again; this is idempotent and returns success when already started.
 
