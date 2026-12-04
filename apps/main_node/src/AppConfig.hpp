@@ -60,7 +60,8 @@ inline constexpr int64_t kEcuDiscoveryPollMs = 500;
 inline constexpr int64_t kEcuSubscribeAckTimeoutMs = 250;
 
 /**
- * @brief Ardisik SUBSCRIBE denemeleri arasindaki minimum bekleme (rate-limit) [ms].
+ * @brief Ardisik SUBSCRIBE denemeleri arasindaki minimum bekleme (rate-limit)
+ * [ms].
  *
  * Bir ECU boot sirasinda arka arkaya birden fazla heartbeat gonderse bile
  * Main Node'un SUBSCRIBE seli (flood) uretmesini engeller.
@@ -68,7 +69,8 @@ inline constexpr int64_t kEcuSubscribeAckTimeoutMs = 250;
 inline constexpr int64_t kEcuSubscribeMinRetryMs = 150;
 
 /**
- * @brief RECOVERING asamasinda ECU'ya gonderilen GET_STATE yoklama araligi [ms].
+ * @brief RECOVERING asamasinda ECU'ya gonderilen GET_STATE yoklama araligi
+ * [ms].
  *
  * Watchdog dustukten sonra kurtarma penceresi boyunca ECU'nun canliligini
  * dogrulamak icin gonderilen aktif GET_STATE yoklamalarinin araligidir.
@@ -88,52 +90,57 @@ inline constexpr int64_t kEcuRecoveryProbeIntervalMs = 150;
  * ========================================================================= */
 
 /** @brief BMS_MAIN heartbeat abonelik periyodu [ms] (ana batarya yonetimi). */
-inline constexpr uint16_t kBmsMainHeartbeatIntervalMs = 350U;
+inline constexpr uint16_t kBmsMainHeartbeatIntervalMs = 450U;
 /** @brief BMS_MAIN sessizlik (watchdog) zaman asimi [ms]. */
-inline constexpr int64_t  kBmsMainWatchdogTimeoutMs   = 1100;
+inline constexpr int64_t kBmsMainWatchdogTimeoutMs = 1400;
 /** @brief BMS_MAIN RECOVERING kurtarma penceresi [ms]. */
-inline constexpr int64_t  kBmsMainRecoveryWindowMs    = 600;
+inline constexpr int64_t kBmsMainRecoveryWindowMs = 600;
 
-/** @brief BMS_AUX heartbeat abonelik periyodu [ms] (yardimci batarya yonetimi). */
-inline constexpr uint16_t kBmsAuxHeartbeatIntervalMs  = 350U;
+/** @brief BMS_AUX heartbeat abonelik periyodu [ms] (yardimci batarya yonetimi).
+ */
+inline constexpr uint16_t kBmsAuxHeartbeatIntervalMs = 450U;
 /** @brief BMS_AUX sessizlik (watchdog) zaman asimi [ms]. */
-inline constexpr int64_t  kBmsAuxWatchdogTimeoutMs    = 1100;
+inline constexpr int64_t kBmsAuxWatchdogTimeoutMs = 1400;
 /** @brief BMS_AUX RECOVERING kurtarma penceresi [ms]. */
-inline constexpr int64_t  kBmsAuxRecoveryWindowMs     = 600;
+inline constexpr int64_t kBmsAuxRecoveryWindowMs = 600;
 
 /** @brief TRACTION heartbeat abonelik periyodu [ms] (tahrik aktuatoru). */
 inline constexpr uint16_t kTractionHeartbeatIntervalMs = 200U;
 /** @brief TRACTION sessizlik (watchdog) zaman asimi [ms]. */
-inline constexpr int64_t  kTractionWatchdogTimeoutMs   = 650;
+inline constexpr int64_t kTractionWatchdogTimeoutMs = 650;
 /** @brief TRACTION RECOVERING kurtarma penceresi [ms]. */
-inline constexpr int64_t  kTractionRecoveryWindowMs    = 500;
+inline constexpr int64_t kTractionRecoveryWindowMs = 500;
 
 /** @brief BRAKE heartbeat abonelik periyodu [ms] (fren aktuatoru). */
-inline constexpr uint16_t kBrakeHeartbeatIntervalMs    = 200U;
+inline constexpr uint16_t kBrakeHeartbeatIntervalMs = 200U;
 /** @brief BRAKE sessizlik (watchdog) zaman asimi [ms]. */
-inline constexpr int64_t  kBrakeWatchdogTimeoutMs      = 650;
+inline constexpr int64_t kBrakeWatchdogTimeoutMs = 650;
 /** @brief BRAKE RECOVERING kurtarma penceresi [ms]. */
-inline constexpr int64_t  kBrakeRecoveryWindowMs       = 500;
+inline constexpr int64_t kBrakeRecoveryWindowMs = 500;
 
 /** @brief STEERING heartbeat abonelik periyodu [ms] (direksiyon aktuatoru). */
 inline constexpr uint16_t kSteeringHeartbeatIntervalMs = 200U;
 /** @brief STEERING sessizlik (watchdog) zaman asimi [ms]. */
-inline constexpr int64_t  kSteeringWatchdogTimeoutMs   = 650;
+inline constexpr int64_t kSteeringWatchdogTimeoutMs = 650;
 /** @brief STEERING RECOVERING kurtarma penceresi [ms]. */
-inline constexpr int64_t  kSteeringRecoveryWindowMs    = 500;
+inline constexpr int64_t kSteeringRecoveryWindowMs = 500;
 
 /**
  * @brief Tek bir kritik ECU icin abonelik ve watchdog zamanlama profili.
  */
 struct EcuMonitoringProfile {
-    deos_node_id_t node_id;          /**< Denetlenen kritik ECU dugum kimligi */
-    uint16_t heartbeat_interval_ms;  /**< SUBSCRIBE(HEARTBEAT) ile istenen yayin periyodu [ms] */
-    int64_t  watchdog_timeout_ms;    /**< SUBSCRIBED sessizlik esigi -> RECOVERING [ms] */
-    int64_t  recovery_window_ms;     /**< RECOVERING kurtarma penceresi -> CRITICAL FAULT [ms] */
+  deos_node_id_t node_id;         /**< Denetlenen kritik ECU dugum kimligi */
+  uint16_t heartbeat_interval_ms; /**< SUBSCRIBE(HEARTBEAT) ile istenen yayin
+                                     periyodu [ms] */
+  int64_t
+      watchdog_timeout_ms; /**< SUBSCRIBED sessizlik esigi -> RECOVERING [ms] */
+  int64_t recovery_window_ms; /**< RECOVERING kurtarma penceresi -> CRITICAL
+                                 FAULT [ms] */
 };
 
 /**
- * @brief NodeSupervisor tarafindan denetlenen tum kritik ECU'larin tek kaynak tablosu.
+ * @brief NodeSupervisor tarafindan denetlenen tum kritik ECU'larin tek kaynak
+ * tablosu.
  *
  * Yeni bir kritik ECU eklemek veya mevcut bir ECU'nun periyodunu degistirmek
  * icin yalnizca yukaridaki sabitleri ve bu tabloyu guncellemek yeterlidir.
@@ -171,7 +178,8 @@ inline constexpr EcuMonitoringProfile kCriticalEcuProfiles[] = {
     },
 };
 
-/** @brief Denetlenen toplam kritik ECU sayisi (tablodan otomatik hesaplanir). */
+/** @brief Denetlenen toplam kritik ECU sayisi (tablodan otomatik hesaplanir).
+ */
 inline constexpr size_t kCriticalEcuCount =
     sizeof(kCriticalEcuProfiles) / sizeof(kCriticalEcuProfiles[0]);
 
@@ -180,7 +188,8 @@ inline constexpr size_t kCriticalEcuCount =
  * ========================================================================= */
 
 /**
- * @brief ACTIVE modda ROS_BRIDGE (Raspberry Pi) komut sessizligi zaman asimi [ms].
+ * @brief ACTIVE modda ROS_BRIDGE (Raspberry Pi) komut sessizligi zaman asimi
+ * [ms].
  *
  * Arac yalnizca DEOS_STATE_ACTIVE durumundayken devrededir. Raspberry Pi
  * uzerindeki ROS 2 surus dugumunden bu sure boyunca hicbir frame gelmezse
@@ -212,7 +221,8 @@ inline constexpr uint16_t kTextualUdpPort = 5000U;
 inline constexpr uint16_t kRosBridgeUdpPort = 5001U;
 
 /**
- * @brief Connected UDP soketleri icin TX zaman asimi (SO_SNDTIMEO) [mikrosaniye].
+ * @brief Connected UDP soketleri icin TX zaman asimi (SO_SNDTIMEO)
+ * [mikrosaniye].
  *
  * Ethernet kablosu koptugunda veya ARP cozumlemesi geciktiginde send()
  * cagrisinin TX thread'ini uzun sure bloklamasini onler.
@@ -224,19 +234,20 @@ inline constexpr long kUdpSendTimeoutUs = 50000L;
  * ========================================================================= */
 
 constexpr bool validate_ecu_profiles() {
-    for (size_t i = 0; i < kCriticalEcuCount; i++) {
-        const auto &p = kCriticalEcuProfiles[i];
-        if (p.heartbeat_interval_ms == 0U) {
-            return false;
-        }
-        if (p.watchdog_timeout_ms < (static_cast<int64_t>(p.heartbeat_interval_ms) * 3)) {
-            return false;
-        }
-        if (p.recovery_window_ms <= kEcuRecoveryProbeIntervalMs) {
-            return false;
-        }
+  for (size_t i = 0; i < kCriticalEcuCount; i++) {
+    const auto &p = kCriticalEcuProfiles[i];
+    if (p.heartbeat_interval_ms == 0U) {
+      return false;
     }
-    return true;
+    if (p.watchdog_timeout_ms <
+        (static_cast<int64_t>(p.heartbeat_interval_ms) * 3)) {
+      return false;
+    }
+    if (p.recovery_window_ms <= kEcuRecoveryProbeIntervalMs) {
+      return false;
+    }
+  }
+  return true;
 }
 
 static_assert(kCriticalEcuCount > 0U,
@@ -244,8 +255,10 @@ static_assert(kCriticalEcuCount > 0U,
 static_assert(kHardwareWatchdogTimeoutMs > (kMainLoopPeriodMs * 10U),
               "IWDG timeout must provide ample margin over main loop period");
 static_assert(validate_ecu_profiles(),
-              "Every ECU profile must have hb > 0, watchdog >= 3x hb, and recovery > probe interval");
-static_assert(kEcuSubscribeAckTimeoutMs >= kEcuSubscribeMinRetryMs,
-              "Subscribe ACK timeout should not be shorter than retry rate-limit");
+              "Every ECU profile must have hb > 0, watchdog >= 3x hb, and "
+              "recovery > probe interval");
+static_assert(
+    kEcuSubscribeAckTimeoutMs >= kEcuSubscribeMinRetryMs,
+    "Subscribe ACK timeout should not be shorter than retry rate-limit");
 
 } // namespace AppConfig
