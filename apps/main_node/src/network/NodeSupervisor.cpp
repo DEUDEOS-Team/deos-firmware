@@ -8,24 +8,18 @@ LOG_MODULE_DECLARE(main_node_app);
 
 namespace {
 
-constexpr deos_node_id_t kCriticalNodeIds[NodeSupervisor::kCriticalNodeCount] = {
-    DEOS_NODE_BMS_MAIN,
-    DEOS_NODE_BMS_AUX,
-    DEOS_NODE_TRACTION,
-    DEOS_NODE_BRAKE,
-    DEOS_NODE_STEERING,
-};
-
 struct DeferredTickAction {
     EcuSession::TickAction action = EcuSession::TickAction::NONE;
     deos_node_id_t node_id = DEOS_NODE_INVALID;
+    int64_t watchdog_timeout_ms = 0;
+    int64_t recovery_window_ms = 0;
 };
 
 } // namespace
 
 NodeSupervisor::NodeSupervisor() {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        sessions_[i].reset(kCriticalNodeIds[i]);
+        sessions_[i].reset(AppConfig::kCriticalEcuProfiles[i]);
     }
 }
 
@@ -34,7 +28,7 @@ void NodeSupervisor::init() {
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        sessions_[i].reset(kCriticalNodeIds[i]);
+        sessions_[i].reset(AppConfig::kCriticalEcuProfiles[i]);
     }
     k_mutex_unlock(&lock_);
 
@@ -48,7 +42,7 @@ void NodeSupervisor::init() {
 
 void NodeSupervisor::begin_boot_discovery() {
     const int64_t now = k_uptime_get();
-    /* Stagger subsequent 500 ms discovery polls by 100 ms/ECU to avoid CAN TX bursts */
+    /* Stagger subsequent discovery polls evenly across ECUs to avoid CAN TX bursts */
     const int64_t stagger_step_ms =
         EcuSession::kDiscoveryPollMs / static_cast<int64_t>(kCriticalNodeCount);
 
@@ -61,7 +55,7 @@ void NodeSupervisor::begin_boot_discovery() {
     LOG_INF("NodeSupervisor: Starting boot GET_STATE discovery for %u critical ECUs",
             static_cast<unsigned int>(kCriticalNodeCount));
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        send_get_state(kCriticalNodeIds[i]);
+        send_get_state(AppConfig::kCriticalEcuProfiles[i].node_id);
     }
 }
 
@@ -116,13 +110,13 @@ void NodeSupervisor::send_get_state(deos_node_id_t node_id) {
     }
 }
 
-void NodeSupervisor::send_heartbeat_subscribe(deos_node_id_t node_id) {
+void NodeSupervisor::send_heartbeat_subscribe(deos_node_id_t node_id, uint16_t interval_ms) {
     int ret = deos_subscribe(node_id, DEOS_SERVICE_SYSTEM,
                              DEOS_CMD_SYSTEM_HEARTBEAT,
-                             EcuSession::kHeartbeatIntervalMs, 0);
+                             interval_ms, 0);
     if (ret == 0) {
         LOG_INF("Sent HEARTBEAT SUBSCRIBE to %s (0x%02X) @ %u ms",
-                deos_node_name(node_id), node_id, EcuSession::kHeartbeatIntervalMs);
+                deos_node_name(node_id), node_id, interval_ms);
     } else {
         LOG_WRN("Failed to send HEARTBEAT SUBSCRIBE to %s (0x%02X): %d",
                 deos_node_name(node_id), node_id, ret);
@@ -181,7 +175,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
             LOG_INF("ECU %s (0x%02X) announced STANDBY -> opening HEARTBEAT subscription",
                     deos_node_name(node_id), node_id);
         }
-        send_heartbeat_subscribe(node_id);
+        send_heartbeat_subscribe(node_id, decision.subscribe_interval_ms);
     }
 
     if (decision.enforce_state != DEOS_STATE_UNKNOWN) {
@@ -326,7 +320,12 @@ void NodeSupervisor::tick() {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
         EcuSession::TickAction act = sessions_[i].tick(global_state, now);
         if (act != EcuSession::TickAction::NONE) {
-            actions[action_count++] = {act, sessions_[i].node_id()};
+            actions[action_count++] = {
+                .action = act,
+                .node_id = sessions_[i].node_id(),
+                .watchdog_timeout_ms = sessions_[i].watchdog_timeout_ms(),
+                .recovery_window_ms = sessions_[i].recovery_window_ms(),
+            };
         }
     }
 
@@ -355,15 +354,15 @@ void NodeSupervisor::tick() {
         case EcuSession::TickAction::START_RECOVERY_PROBE:
             LOG_WRN("[WATCHDOG] ECU %s (0x%02X) heartbeat lost (>%lld ms) -> %lld ms self-recovery probe",
                     deos_node_name(actions[i].node_id), actions[i].node_id,
-                    static_cast<long long>(EcuSession::kWatchdogTimeoutMs),
-                    static_cast<long long>(EcuSession::kRecoveryWindowMs));
+                    static_cast<long long>(actions[i].watchdog_timeout_ms),
+                    static_cast<long long>(actions[i].recovery_window_ms));
             send_get_state(actions[i].node_id);
             break;
 
         case EcuSession::TickAction::RAISE_CRITICAL_TIMEOUT_FAULT:
             LOG_ERR("!!! ECU WATCHDOG CRITICAL FAULT !!! %s (0x%02X) failed %lld ms recovery -> FAULT",
                     deos_node_name(actions[i].node_id), actions[i].node_id,
-                    static_cast<long long>(EcuSession::kRecoveryWindowMs));
+                    static_cast<long long>(actions[i].recovery_window_ms));
             /*
              * Raises CRITICAL fault -> deos_core automatically transitions MAIN_STM32 to FAULT
              * (never SAFE) and emits PRIO_EMERGENCY GLOBAL_BROADCAST SET_STATE(FAULT).

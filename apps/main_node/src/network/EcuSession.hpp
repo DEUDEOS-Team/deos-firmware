@@ -36,6 +36,7 @@ public:
         bool recovered = false;
         bool waiting_in_init = false;
         bool announced_standby = false;
+        uint16_t subscribe_interval_ms = 0U;
         deos_state_t enforce_state = DEOS_STATE_UNKNOWN;
         deos_state_t reported_state = DEOS_STATE_UNKNOWN;
     };
@@ -47,17 +48,15 @@ public:
         RAISE_CRITICAL_TIMEOUT_FAULT,
     };
 
-    static constexpr uint16_t kHeartbeatIntervalMs     = AppConfig::kEcuHeartbeatIntervalMs;
-    static constexpr int64_t  kDiscoveryPollMs         = AppConfig::kEcuDiscoveryPollMs;
-    static constexpr int64_t  kSubscribeAckTimeoutMs   = AppConfig::kEcuSubscribeAckTimeoutMs;
-    static constexpr int64_t  kSubscribeMinRetryMs     = AppConfig::kEcuSubscribeMinRetryMs;
-    static constexpr int64_t  kWatchdogTimeoutMs       = AppConfig::kEcuWatchdogTimeoutMs;
-    static constexpr int64_t  kRecoveryWindowMs        = AppConfig::kEcuRecoveryWindowMs;
-    static constexpr int64_t  kRecoveryProbeIntervalMs = AppConfig::kEcuRecoveryProbeIntervalMs;
+    static constexpr int64_t kDiscoveryPollMs         = AppConfig::kEcuDiscoveryPollMs;
+    static constexpr int64_t kSubscribeAckTimeoutMs   = AppConfig::kEcuSubscribeAckTimeoutMs;
+    static constexpr int64_t kSubscribeMinRetryMs     = AppConfig::kEcuSubscribeMinRetryMs;
+    static constexpr int64_t kRecoveryProbeIntervalMs = AppConfig::kEcuRecoveryProbeIntervalMs;
 
-    explicit EcuSession(deos_node_id_t node_id = DEOS_NODE_INVALID);
+    EcuSession() = default;
+    explicit EcuSession(const AppConfig::EcuMonitoringProfile &profile);
 
-    void reset(deos_node_id_t node_id);
+    void reset(const AppConfig::EcuMonitoringProfile &profile);
     void seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms);
 
     EventDecision on_get_state_response(deos_state_t reported_state,
@@ -76,7 +75,10 @@ public:
 
     bool is_ready_for_arming(int64_t now_ms) const;
     Snapshot snapshot(int64_t now_ms) const;
-    deos_node_id_t node_id() const { return node_id_; }
+    deos_node_id_t node_id() const { return profile_.node_id; }
+    uint16_t heartbeat_interval_ms() const { return profile_.heartbeat_interval_ms; }
+    int64_t watchdog_timeout_ms() const { return profile_.watchdog_timeout_ms; }
+    int64_t recovery_window_ms() const { return profile_.recovery_window_ms; }
 
     static const char *link_state_name(LinkState state);
 
@@ -88,7 +90,12 @@ private:
 
     static deos_state_t next_state_step(deos_state_t node_state, deos_state_t target_state);
 
-    deos_node_id_t node_id_ = DEOS_NODE_INVALID;
+    AppConfig::EcuMonitoringProfile profile_{
+        .node_id = DEOS_NODE_INVALID,
+        .heartbeat_interval_ms = 0U,
+        .watchdog_timeout_ms = 0,
+        .recovery_window_ms = 0,
+    };
     LinkState link_ = LinkState::DISCOVERING;
     deos_state_t reported_state_ = DEOS_STATE_UNKNOWN;
     int64_t last_heartbeat_ms_ = 0;

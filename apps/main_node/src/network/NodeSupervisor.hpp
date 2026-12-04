@@ -22,7 +22,7 @@ public:
     using LinkState = EcuSession::LinkState;
     using NodeStatus = EcuSession::Snapshot;
 
-    static constexpr size_t kCriticalNodeCount = 5U;
+    static constexpr size_t kCriticalNodeCount = AppConfig::kCriticalEcuCount;
 
     NodeSupervisor();
     NodeSupervisor(const NodeSupervisor&) = delete;
@@ -77,7 +77,7 @@ private:
                                        const EcuSession::EventDecision &decision,
                                        deos_result_t sub_result = DEOS_RESULT_SUCCESS);
     static void send_get_state(deos_node_id_t node_id);
-    static void send_heartbeat_subscribe(deos_node_id_t node_id);
+    static void send_heartbeat_subscribe(deos_node_id_t node_id, uint16_t interval_ms);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
     static constexpr int64_t kAutonomyTimeoutMs = AppConfig::kAutonomyTimeoutMs;

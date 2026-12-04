@@ -2,12 +2,12 @@
 
 #include <deos/deos_state.h>
 
-EcuSession::EcuSession(deos_node_id_t node_id) {
-    reset(node_id);
+EcuSession::EcuSession(const AppConfig::EcuMonitoringProfile &profile) {
+    reset(profile);
 }
 
-void EcuSession::reset(deos_node_id_t node_id) {
-    node_id_ = node_id;
+void EcuSession::reset(const AppConfig::EcuMonitoringProfile &profile) {
+    profile_ = profile;
     link_ = LinkState::DISCOVERING;
     reported_state_ = DEOS_STATE_UNKNOWN;
     last_heartbeat_ms_ = 0;
@@ -32,7 +32,7 @@ const char *EcuSession::link_state_name(LinkState state) {
 
 bool EcuSession::is_heartbeat_fresh(int64_t now_ms) const {
     return (last_heartbeat_ms_ != 0) &&
-           ((now_ms - last_heartbeat_ms_) <= kWatchdogTimeoutMs);
+           ((now_ms - last_heartbeat_ms_) <= profile_.watchdog_timeout_ms);
 }
 
 void EcuSession::transition_to_subscribed(int64_t now_ms) {
@@ -109,6 +109,7 @@ EcuSession::EventDecision EcuSession::on_get_state_response(deos_state_t reporte
                 link_ = LinkState::SUBSCRIBING;
                 last_subscribe_req_ms_ = now_ms;
                 decision.send_subscribe = true;
+                decision.subscribe_interval_ms = profile_.heartbeat_interval_ms;
             }
         } else if (global_state == DEOS_STATE_STANDBY) {
             /* ECU is running out-of-sync (e.g. Main rebooted); align back to STANDBY first */
@@ -117,11 +118,12 @@ EcuSession::EventDecision EcuSession::on_get_state_response(deos_state_t reporte
         break;
 
     case LinkState::RECOVERING:
-        /* Self-recovery: healthy response inside 1000 ms grace window -> re-open subscription */
+        /* Self-recovery: healthy response inside recovery window -> re-open subscription */
         if (reported_state != DEOS_STATE_INIT && reported_state != DEOS_STATE_FAULT) {
             if (now_ms - last_subscribe_req_ms_ >= kSubscribeMinRetryMs) {
                 last_subscribe_req_ms_ = now_ms;
                 decision.send_subscribe = true;
+                decision.subscribe_interval_ms = profile_.heartbeat_interval_ms;
             }
         }
         break;
@@ -188,6 +190,7 @@ EcuSession::EventDecision EcuSession::on_heartbeat(deos_state_t reported_state,
             link_ = LinkState::SUBSCRIBING;
             last_subscribe_req_ms_ = now_ms;
             decision.send_subscribe = true;
+            decision.subscribe_interval_ms = profile_.heartbeat_interval_ms;
             decision.announced_standby = true;
         }
         break;
@@ -200,7 +203,7 @@ EcuSession::EventDecision EcuSession::on_heartbeat(deos_state_t reported_state,
         break;
 
     case LinkState::RECOVERING:
-        /* Live heartbeat arrived within 1000 ms recovery window -> self-recovered */
+        /* Live heartbeat arrived within recovery window -> self-recovered */
         transition_to_subscribed(now_ms);
         decision.recovered = true;
         if (reported_state != DEOS_STATE_INIT && reported_state != global_state) {
@@ -232,14 +235,14 @@ EcuSession::TickAction EcuSession::tick(deos_state_t global_state, int64_t now_m
 
     case LinkState::SUBSCRIBED:
         if (last_heartbeat_ms_ != 0 &&
-            (now_ms - last_heartbeat_ms_ > kWatchdogTimeoutMs)) {
+            (now_ms - last_heartbeat_ms_ > profile_.watchdog_timeout_ms)) {
             transition_to_recovering(now_ms);
             return TickAction::START_RECOVERY_PROBE;
         }
         return TickAction::NONE;
 
     case LinkState::RECOVERING:
-        if (now_ms - recovery_started_ms_ >= kRecoveryWindowMs) {
+        if (now_ms - recovery_started_ms_ >= profile_.recovery_window_ms) {
             transition_to_discovering(now_ms, true);
             return TickAction::RAISE_CRITICAL_TIMEOUT_FAULT;
         }
@@ -261,7 +264,7 @@ bool EcuSession::is_ready_for_arming(int64_t now_ms) const {
 
 EcuSession::Snapshot EcuSession::snapshot(int64_t now_ms) const {
     return Snapshot{
-        .node_id = node_id_,
+        .node_id = profile_.node_id,
         .link_state = link_,
         .reported_state = reported_state_,
         .last_heartbeat_ms = last_heartbeat_ms_,
