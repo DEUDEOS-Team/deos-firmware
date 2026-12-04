@@ -1,0 +1,197 @@
+#include "AccessPolicy.hpp"
+
+#include <deos/deos_frame.h>
+#include <errno.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_DECLARE(main_node_app);
+
+AccessPolicy::Role AccessPolicy::role_of(deos_node_id_t node_id) {
+    switch (node_id) {
+    case DEOS_NODE_GROUND_CONTROL:
+    case DEOS_NODE_TEXTUAL:
+    case DEOS_NODE_DIAG_TOOL:
+        return Role::OPERATOR;
+
+    case DEOS_NODE_ROS_BRIDGE:
+        return Role::AUTONOMY;
+
+    case DEOS_NODE_TRACTION:
+    case DEOS_NODE_STEERING:
+    case DEOS_NODE_BRAKE:
+    case DEOS_NODE_BMS_MAIN:
+    case DEOS_NODE_BMS_AUX:
+    case DEOS_NODE_BMS_GATEWAY:
+        return Role::VEHICLE_ECU;
+
+    default:
+        return Role::NONE;
+    }
+}
+
+const char *AccessPolicy::role_name(Role role) {
+    switch (role) {
+    case Role::OPERATOR:    return "OPERATOR";
+    case Role::AUTONOMY:    return "AUTONOMY";
+    case Role::VEHICLE_ECU: return "VEHICLE_ECU";
+    default:                return "NONE";
+    }
+}
+
+bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
+                                                  deos_transport_t incoming_transport) {
+    /* Local/hosted nodes and broadcast/invalid IDs may never arrive from an external wire */
+    if (source_node == DEOS_NODE_INVALID ||
+        source_node == DEOS_NODE_MAIN_STM32 ||
+        source_node == DEOS_NODE_IMU ||
+        source_node == DEOS_NODE_CAN_BROADCAST ||
+        source_node == DEOS_NODE_GLOBAL_BROADCAST) {
+        return false;
+    }
+
+    switch (incoming_transport) {
+    case DEOS_TRANSPORT_ETH_ROS_BRIDGE:
+        return (source_node == DEOS_NODE_ROS_BRIDGE);
+
+    case DEOS_TRANSPORT_ETH_TEXTUAL:
+        return (source_node == DEOS_NODE_DIAG_TOOL ||
+                source_node == DEOS_NODE_TEXTUAL);
+
+    case DEOS_TRANSPORT_UART_LORA:
+        return (source_node == DEOS_NODE_GROUND_CONTROL);
+
+    case DEOS_TRANSPORT_CAN_FD:
+        return (role_of(source_node) == Role::VEHICLE_ECU);
+
+    default:
+        return false;
+    }
+}
+
+bool AccessPolicy::is_emergency_stop_state_cmd(const deos_message_t &msg) {
+    if (msg.service != DEOS_SERVICE_SYSTEM ||
+        msg.command != DEOS_CMD_SYSTEM_SET_STATE ||
+        msg.payload_len != 1U) {
+        return false;
+    }
+    if (msg.message_class != DEOS_CLASS_COMMAND &&
+        msg.message_class != DEOS_CLASS_REQUEST) {
+        return false;
+    }
+    const auto target_state = static_cast<deos_state_t>(msg.payload[0]);
+    return (target_state == DEOS_STATE_SAFE || target_state == DEOS_STATE_FAULT);
+}
+
+bool AccessPolicy::is_parameter_write_cmd(uint8_t command) {
+    return (command == DEOS_CMD_SET_PARAMETER ||
+            command == DEOS_CMD_SAVE_PARAMETERS ||
+            command == DEOS_CMD_RESTORE_DEFAULTS);
+}
+
+bool AccessPolicy::is_calibration_write_cmd(uint8_t command) {
+    return (command == DEOS_CMD_CAL_START ||
+            command == DEOS_CMD_CAL_ABORT ||
+            command == DEOS_CMD_CAL_SAVE_RESULT ||
+            command == DEOS_CMD_CAL_CLEAR_RESULT);
+}
+
+bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
+    const Role role = role_of(msg.source);
+    if (role == Role::NONE) {
+        return false;
+    }
+
+    /* Fail-safe exception: any authenticated vehicle/operator/autonomy node may command SAFE/FAULT */
+    if (is_emergency_stop_state_cmd(msg)) {
+        return true;
+    }
+
+    /* Passive telemetry, responses, events, and network health frames are allowed for all valid roles */
+    if (msg.message_class == DEOS_CLASS_RESPONSE ||
+        msg.message_class == DEOS_CLASS_STATUS ||
+        msg.message_class == DEOS_CLASS_EVENT ||
+        msg.message_class == DEOS_CLASS_NETWORK) {
+        return true;
+    }
+
+    /* Parameter / configuration writes are strictly operator-only */
+    if (msg.message_class == DEOS_CLASS_CONFIG || is_parameter_write_cmd(msg.command)) {
+        return (role == Role::OPERATOR);
+    }
+
+    /* Service-specific command and mutating-request ACL */
+    switch (msg.service) {
+    case DEOS_SERVICE_SYSTEM:
+        if (msg.command == DEOS_CMD_SYSTEM_SET_STATE) {
+            /* Normal state changes: operator & autonomy only (fine-grained arming rules in MainApp) */
+            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+        }
+        if (msg.command == DEOS_CMD_SYSTEM_RESET_NODE ||
+            msg.command == DEOS_CMD_SYSTEM_SET_MODE) {
+            return (role == Role::OPERATOR);
+        }
+        return true;
+
+    case DEOS_SERVICE_DIAGNOSTIC:
+        if (msg.command == DEOS_CMD_DIAG_CLEAR_FAULTS) {
+            /* Autonomy PC and ECUs must never clear latched vehicle faults */
+            return (role == Role::OPERATOR);
+        }
+        return true;
+
+    case DEOS_SERVICE_CALIBRATION:
+        if (is_calibration_write_cmd(msg.command)) {
+            /* Calibration routines are strictly operator-controlled */
+            return (role == Role::OPERATOR);
+        }
+        return true;
+
+    case DEOS_SERVICE_TRACTION:
+    case DEOS_SERVICE_STEERING:
+    case DEOS_SERVICE_BRAKE:
+        if (msg.message_class == DEOS_CLASS_COMMAND) {
+            /* Only operator or autonomy may command vehicle actuators (never another ECU) */
+            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+        }
+        return true;
+
+    case DEOS_SERVICE_LIGHTING:
+        if (msg.message_class == DEOS_CLASS_COMMAND) {
+            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+        }
+        return true;
+
+    default:
+        return true;
+    }
+}
+
+int AccessPolicy::check_ingress(const deos_message_t *msg,
+                                deos_transport_t incoming_transport) {
+    if (!msg) {
+        return -EINVAL;
+    }
+
+    /* Layer 1: Anti-spoofing (source ID must match the physical ingress transport) */
+    if (!is_source_allowed_on_transport(msg->source, incoming_transport)) {
+        LOG_WRN("[ACL] Source spoofing blocked: %s (0x%02X) is not permitted on %s",
+                deos_node_name(msg->source), msg->source,
+                deos_transport_name(incoming_transport));
+        return -EPERM;
+    }
+
+    /* Layer 2: Role-based command authorization */
+    if (!is_message_authorized(*msg)) {
+        const Role role = role_of(msg->source);
+        LOG_WRN("[ACL] Unauthorized %s command: %s (0x%02X, role=%s) -> %s (0x%02X) | Srv=%s Cmd=%s(0x%02X)",
+                deos_class_name(msg->message_class),
+                deos_node_name(msg->source), msg->source, role_name(role),
+                deos_node_name(msg->destination), msg->destination,
+                deos_service_name(msg->service),
+                deos_command_name(msg->service, msg->command), msg->command);
+        return -EACCES;
+    }
+
+    return 0;
+}
+

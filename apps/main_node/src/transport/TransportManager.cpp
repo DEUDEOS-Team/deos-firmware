@@ -1,5 +1,6 @@
 #include "TransportManager.hpp"
 #include "../AppConfig.hpp"
+#include "../network/AccessPolicy.hpp"
 #include "uart_lora.hpp"
 
 #include <deos/deos_can.h>
@@ -99,6 +100,7 @@ int TransportManager::init_all(AutonomyRxCallback autonomy_rx_cb, void *autonomy
     autonomy_rx_ctx_ = autonomy_rx_ctx;
 
     deos_router_set_lookup_fn(routing_policy);
+    deos_router_set_ingress_filter(AccessPolicy::check_ingress);
 
     app_transports_[0] = {"ETH_TEXTUAL", &eth_textual_, false};
     app_transports_[1] = {"ETH_ROS_BRIDGE", &eth_ros_bridge_, false};
