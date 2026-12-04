@@ -24,18 +24,17 @@ namespace AppConfig {
 /**
  * @brief MainApp ana kontrol dongusunun uyanma periyodu [ms].
  *
- * 100 Hz (10 ms) dongu hizi; E-STOP polling yedegi, ECU/otonomi watchdog
- * denetimleri, LED durum animasyonu ve donanim watchdog beslemesi icin
- * temel zaman tabanidir. E-STOP EXTI kesmesi bu periyodu beklemeden
- * donguyu aninda uyandirir.
+ * E-STOP polling yedegi, ECU/otonomi watchdog denetimleri, LED durum
+ * animasyonu ve donanim watchdog beslemesi icin temel zaman tabanidir.
+ * E-STOP EXTI kesmesi bu periyodu beklemeden donguyu aninda uyandirir.
  */
 inline constexpr uint32_t kMainLoopPeriodMs = 10U;
 
 /**
  * @brief STM32 IWDG donanim watchdog zaman asimi [ms].
  *
- * Ana kontrol dongusu (10 ms periyot) donar veya deadlock'a girerse
- * MCU bu sure sonunda otomatik olarak resetlenir (50 dongu toleransi).
+ * Ana kontrol dongusu donar veya deadlock'a girerse MCU bu sure sonunda
+ * otomatik olarak resetlenir.
  */
 inline constexpr uint32_t kHardwareWatchdogTimeoutMs = 500U;
 
@@ -47,8 +46,8 @@ inline constexpr uint32_t kHardwareWatchdogTimeoutMs = 500U;
  * @brief Boot/kesif (DISCOVERING) asamasinda GET_STATE yoklama araligi [ms].
  *
  * Henuz yanit vermemis ECU'ya duzenli olarak GET_STATE gonderme suresidir.
- * Agda bulunmayan bir dugumun boot sirasinda hatti gereksiz mesgul
- * etmemesi icin 2 Hz (500 ms) secilmistir (dugumler arasi kademeli/staggered).
+ * Dugumler arasi kademeli (staggered) zamanlama ile CAN hattinda ani yuk
+ * olusmasini engeller.
  */
 inline constexpr int64_t kEcuDiscoveryPollMs = 500;
 
@@ -56,8 +55,7 @@ inline constexpr int64_t kEcuDiscoveryPollMs = 500;
  * @brief SUBSCRIBE isteginden sonra ACK (RESPONSE) bekleme zaman asimi [ms].
  *
  * ECU bu sure icinde DEOS_RESULT_SUCCESS ile yanit donmezse abonelik
- * istegi tekrarlanir. Normal CAN-FD gidis-donus suresi <5 ms oldugu icin
- * 250 ms paket kaybina karsi hizli yeniden deneme saglar.
+ * istegi tekrarlanir.
  */
 inline constexpr int64_t kEcuSubscribeAckTimeoutMs = 250;
 
@@ -80,48 +78,48 @@ inline constexpr int64_t kEcuRecoveryProbeIntervalMs = 150;
 /* ========================================================================= *
  *  Dugum Bazli CAN-FD ECU Heartbeat & Watchdog Profilleri
  *
- *  Her kritik ECU'nun tepki hizi gereksinimine gore ayri heartbeat periyodu,
+ *  Her kritik ECU icin tepki hizi gereksinimine gore ayri heartbeat periyodu,
  *  watchdog esigi ve kurtarma penceresi tanimlanir:
- *    - Hareket/aktuator dugumleri (TRACTION, BRAKE, STEERING):
- *        Yuksek frekansli (100 ms = 10 Hz) -> toplam ariza tespiti 850 ms.
- *    - Guc/batarya dugumleri (BMS_MAIN, BMS_AUX):
- *        Daha dusuk frekansli (250 ms = 4 Hz) -> toplam ariza tespiti 1400 ms.
- *  Toplam CAN-FD heartbeat yuku: (3 x 10 Hz) + (2 x 4 Hz) = 38 fps (<1% bus load).
+ *    - heartbeat_interval_ms: ECU'dan SUBSCRIBE ile istenen yayin araligi.
+ *    - watchdog_timeout_ms:   Sessizlik suresi asildiginda RECOVERING baslar
+ *                             (en az 3x heartbeat + jitter payi onerilir).
+ *    - recovery_window_ms:    RECOVERING asamasinda CRITICAL FAULT oncesi
+ *                             ECU'ya taninan son kurtarma penceresi.
  * ========================================================================= */
 
-/** @brief BMS_MAIN heartbeat abonelik periyodu [ms] (4 Hz - batarya/guc izleme). */
-inline constexpr uint16_t kBmsMainHeartbeatIntervalMs = 250U;
-/** @brief BMS_MAIN sessizlik (watchdog) zaman asimi [ms] (3x HB + 50 ms jitter). */
-inline constexpr int64_t  kBmsMainWatchdogTimeoutMs   = 800;
-/** @brief BMS_MAIN RECOVERING kurtarma penceresi [ms] (toplam tespit: 1400 ms). */
+/** @brief BMS_MAIN heartbeat abonelik periyodu [ms] (ana batarya yonetimi). */
+inline constexpr uint16_t kBmsMainHeartbeatIntervalMs = 350U;
+/** @brief BMS_MAIN sessizlik (watchdog) zaman asimi [ms]. */
+inline constexpr int64_t  kBmsMainWatchdogTimeoutMs   = 1100;
+/** @brief BMS_MAIN RECOVERING kurtarma penceresi [ms]. */
 inline constexpr int64_t  kBmsMainRecoveryWindowMs    = 600;
 
-/** @brief BMS_AUX heartbeat abonelik periyodu [ms] (4 Hz - yardimci batarya izleme). */
-inline constexpr uint16_t kBmsAuxHeartbeatIntervalMs  = 250U;
-/** @brief BMS_AUX sessizlik (watchdog) zaman asimi [ms] (3x HB + 50 ms jitter). */
-inline constexpr int64_t  kBmsAuxWatchdogTimeoutMs    = 800;
-/** @brief BMS_AUX RECOVERING kurtarma penceresi [ms] (toplam tespit: 1400 ms). */
+/** @brief BMS_AUX heartbeat abonelik periyodu [ms] (yardimci batarya yonetimi). */
+inline constexpr uint16_t kBmsAuxHeartbeatIntervalMs  = 350U;
+/** @brief BMS_AUX sessizlik (watchdog) zaman asimi [ms]. */
+inline constexpr int64_t  kBmsAuxWatchdogTimeoutMs    = 1100;
+/** @brief BMS_AUX RECOVERING kurtarma penceresi [ms]. */
 inline constexpr int64_t  kBmsAuxRecoveryWindowMs     = 600;
 
-/** @brief TRACTION heartbeat abonelik periyodu [ms] (10 Hz - tahrik guvenlik kritik). */
-inline constexpr uint16_t kTractionHeartbeatIntervalMs = 100U;
-/** @brief TRACTION sessizlik (watchdog) zaman asimi [ms] (3x HB + 50 ms jitter). */
-inline constexpr int64_t  kTractionWatchdogTimeoutMs   = 350;
-/** @brief TRACTION RECOVERING kurtarma penceresi [ms] (toplam tespit: 850 ms). */
+/** @brief TRACTION heartbeat abonelik periyodu [ms] (tahrik aktuatoru). */
+inline constexpr uint16_t kTractionHeartbeatIntervalMs = 200U;
+/** @brief TRACTION sessizlik (watchdog) zaman asimi [ms]. */
+inline constexpr int64_t  kTractionWatchdogTimeoutMs   = 650;
+/** @brief TRACTION RECOVERING kurtarma penceresi [ms]. */
 inline constexpr int64_t  kTractionRecoveryWindowMs    = 500;
 
-/** @brief BRAKE heartbeat abonelik periyodu [ms] (10 Hz - frenleme guvenlik kritik). */
-inline constexpr uint16_t kBrakeHeartbeatIntervalMs    = 100U;
-/** @brief BRAKE sessizlik (watchdog) zaman asimi [ms] (3x HB + 50 ms jitter). */
-inline constexpr int64_t  kBrakeWatchdogTimeoutMs      = 350;
-/** @brief BRAKE RECOVERING kurtarma penceresi [ms] (toplam tespit: 850 ms). */
+/** @brief BRAKE heartbeat abonelik periyodu [ms] (fren aktuatoru). */
+inline constexpr uint16_t kBrakeHeartbeatIntervalMs    = 200U;
+/** @brief BRAKE sessizlik (watchdog) zaman asimi [ms]. */
+inline constexpr int64_t  kBrakeWatchdogTimeoutMs      = 650;
+/** @brief BRAKE RECOVERING kurtarma penceresi [ms]. */
 inline constexpr int64_t  kBrakeRecoveryWindowMs       = 500;
 
-/** @brief STEERING heartbeat abonelik periyodu [ms] (10 Hz - direksiyon guvenlik kritik). */
-inline constexpr uint16_t kSteeringHeartbeatIntervalMs = 100U;
-/** @brief STEERING sessizlik (watchdog) zaman asimi [ms] (3x HB + 50 ms jitter). */
-inline constexpr int64_t  kSteeringWatchdogTimeoutMs   = 350;
-/** @brief STEERING RECOVERING kurtarma penceresi [ms] (toplam tespit: 850 ms). */
+/** @brief STEERING heartbeat abonelik periyodu [ms] (direksiyon aktuatoru). */
+inline constexpr uint16_t kSteeringHeartbeatIntervalMs = 200U;
+/** @brief STEERING sessizlik (watchdog) zaman asimi [ms]. */
+inline constexpr int64_t  kSteeringWatchdogTimeoutMs   = 650;
+/** @brief STEERING RECOVERING kurtarma penceresi [ms]. */
 inline constexpr int64_t  kSteeringRecoveryWindowMs    = 500;
 
 /**
@@ -197,9 +195,9 @@ inline constexpr int64_t kAutonomyTimeoutMs = 500;
 /**
  * @brief Raspberry Pi (ROS 2 Bridge ve Textual TUI) sabit IPv4 adresi.
  *
- * Main Node'un statik IP'si prj.conf icinde 192.168.1.10 olarak tanimlidir.
- * Her iki UDP kanali da (Textual + ROS Bridge) bu hedefe bagli (connected)
- * UDP soketi uzerinden frame gonderir.
+ * Main Node'un statik IP'si prj.conf icinde tanimlidir. Her iki UDP kanali da
+ * (Textual + ROS Bridge) bu hedefe bagli (connected) UDP soketi uzerinden
+ * frame gonderir.
  */
 inline constexpr const char *kRpiPeerIpv4 = "192.168.1.20";
 
@@ -217,7 +215,7 @@ inline constexpr uint16_t kRosBridgeUdpPort = 5001U;
  * @brief Connected UDP soketleri icin TX zaman asimi (SO_SNDTIMEO) [mikrosaniye].
  *
  * Ethernet kablosu koptugunda veya ARP cozumlemesi geciktiginde send()
- * cagrisinin TX thread'ini uzun sure bloklamasini onler (50 ms = 50000 us).
+ * cagrisinin TX thread'ini uzun sure bloklamasini onler.
  */
 inline constexpr long kUdpSendTimeoutUs = 50000L;
 
