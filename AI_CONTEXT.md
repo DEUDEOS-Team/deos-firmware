@@ -5,9 +5,9 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: e03b9a7756a8989afcd9d25367c3c73acd994c24
+  firmware: 2e1387e329a737aadf8b302075a39603acb01b29
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
-  deos_core: d6c1782dd5c7ddf033166f3f9e736baa46c86826
+  deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
   deos_transport_can: 9347dface06b3a19f42dd8b385a21a108ba9dab2
 confidence_rule: source-code-overrides-this-file
@@ -45,7 +45,7 @@ Mutation boundary:
 
 ```text
 apps/                       independently built Zephyr applications
-  common/                   shared C/C++ vehicle-wide headers (e.g. include/vehicle/safety_config.h)
+  common/                   shared C/C++ vehicle headers (include/vehicle/safety_config.h) and NEW_NODE_GUIDE.md
   main_node/                central router/gateway, state authority, lighting, IMU, LoRa, Ethernet, CAN
   traction/                 CAN-FD traction endpoint, current active endpoint example
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
@@ -295,20 +295,21 @@ Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CA
 
 ## NEW_NODE_RECIPE
 
-For a new CAN endpoint under `apps/<node>`:
+For a new CAN endpoint under `apps/<node>` (see also human checklist in `apps/common/NEW_NODE_GUIDE.md`):
 
-1. Select an existing node/service/command ID. If absent, a library/ICD change is required; stop and follow the core issue/approval rule.
-2. Copy structural patterns from `apps/traction`, not from dummy apps.
-3. Create `CMakeLists.txt`, `prj.conf`, `app.overlay`, board overlay, and `src/main.c` or C++ sources.
-4. Include `<deos/deos.h>`, `<deos/deos_can.h>`, and Zephyr logging. Never `printf`.
-5. Configure `deos_config` with the exact node ID; endpoint uses `router_enabled=false`.
-6. Initialize local hardware and core; register handlers before `deos_start`.
-7. Validate every incoming payload length before reading. Use fixed-width packed payload types or explicit codec helpers.
-8. Initialize CAN transport, handle every return value, then start core.
-9. Keep callbacks short and nonblocking. Move physical I/O or long work to queues/workers.
-10. Raise defined faults for operational failures; node-specific fault IDs begin at `0x0100`.
-11. Build independently with explicit board and app path.
-12. Update `APPLICATION_SNAPSHOTS`, `NODE_REGISTRY`, routing if applicable, and `snapshot` hashes in this file.
+1. Select an existing node/service/command/fault ID from `lib/deos_protocol/include/deos/deos_icd.h`. If absent, a library/ICD change is required; stop and follow the core issue/approval rule.
+2. Copy C endpoint structure from `apps/traction` or modular C++17 OOP structure from `apps/main_node`, never from dummy apps.
+3. Create `CMakeLists.txt` (merging `app.overlay` + `boards/${BOARD}.overlay`, adding `../common/include` and the 3 `lib/*/include` directories, plus `-fno-threadsafe-statics` for C++), `prj.conf`, `app.overlay` (`chosen { zephyr,can-primary = &fdcan1; }; bitrate=<500000>; bitrate-data=<2000000>;`), board overlay, and sources.
+4. Include `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`, and Zephyr `<zephyr/logging/log.h>`. Never `printf`.
+5. Configure `deos_config` with the exact node ID (`router_enabled=false`, `hosted_nodes_enabled` as needed) and initialize hardware/IWDG before `deos_init`.
+6. Register any hosted nodes (`deos_register_local_node`) **before** `deos_can_transport_init()` and `deos_start()` so CAN-FD hardware RX filters are installed for every local node.
+7. Call `deos_set_node_info[_for_node]()` with accurate `supported_services` bitmask.
+8. Configure state authorization from the vehicle SSOT via `deos_vehicle_configure_endpoint_state_sources(<node>)` (or `deos_vehicle_configure_all_endpoint_state_sources()` for multi-node boards) — never hand-roll partial allowlists omitting `GROUND_CONTROL`/`TEXTUAL` (causes `SAFE -> STANDBY` deadlock if the node hosts E-STOP).
+9. Register `deos_state_set_callbacks()`: cut actuator outputs immediately on `SAFE`/`FAULT`/`STANDBY`/`CALIBRATING`, and enforce actuation state gating + command-timeout watchdog in `ACTIVE`.
+10. If the node hosts a physical E-STOP button, add it to `DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, use fail-safe GPIO reading (`< 0 -> triggered`), and call `deos_state_trigger_estop()` / `deos_state_release_estop()` (never auto-exit latched `SAFE` on release). All software/hardware errors escalate to `FAULT` (never `SAFE`).
+11. Register all service handlers before `deos_start()`. Validate every incoming `payload_len` before reading; use packed ICD structs and explicit little-endian codec helpers. Keep callbacks short and nonblocking (offload slow I/O or paced lists to queues / `k_work_delayable`; never call `deos_send*` while holding a lock).
+12. Initialize CAN transport (`deos_can_transport_init` + Bus-Off callback), call `deos_start()`, start IWDG, complete local hardware self-test, then transition `INIT -> STANDBY` and emit a one-shot boot heartbeat (`deos_send_heartbeat(DEOS_STATE_STANDBY)`).
+13. Build independently (`west build -b <board> apps/<node> -d build/<node> --pristine`), verify 0 warnings and `git diff --check`, and update `REPOSITORY_MODEL`, `APPLICATION_SNAPSHOTS`, and `snapshot` hashes in this file.
 
 ## CONCURRENCY_AND_SAFETY
 
