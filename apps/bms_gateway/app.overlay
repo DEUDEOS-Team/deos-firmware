@@ -1,5 +1,9 @@
 /* ANA UYGULAMA OVERLAY DOSYASI (app.overlay) */
 / {
+    chosen {
+        zephyr,can-primary = &fdcan1;
+    };
+
     aliases {
         deos-can = &fdcan1;  /* DEOS Omurgasi icin (CAN-FD) */
         daly-can = &fdcan2;  /* DALY BMS'ler icin (Classic CAN) */
@@ -8,11 +12,11 @@
 
 &fdcan1 {
     status = "okay";
-    bus-speed = <500000>;
-    bus-speed-data = <2000000>;
+    bitrate = <500000>;
+    bitrate-data = <2000000>;
 };
 
 &fdcan2 {
     status = "okay";
-    bus-speed = <250000>;
+    bitrate = <250000>;
 };

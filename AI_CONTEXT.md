@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6db79b657d5a0e788e8793cdbbea5a648a996547
+  firmware: bb42a2d62b1b90d9b028b2e39aa896c8d0f1fe49
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: dd4666b4167a6d30a01050376a1ff38a4776bebc
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -264,12 +264,13 @@ handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TR
 primary_node: BMS_GATEWAY_0x30
 hosted_nodes: [BMS_MAIN_0x20, BMS_AUX_0x21]
 router: false
-transport: CAN_FD
-external_bus: Daly BMS protocol
+transport: CAN_FD (fdcan1: 500k/2M) + Daly Classic CAN (fdcan2: 250k)
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
+state_storage: deos_state (per-node allowlist: MAIN_STM32, GROUND_CONTROL, TEXTUAL, DIAG_TOOL)
 language: C++17
 ```
 
-Uses node-specific handlers and `deos_send_from_node` to represent each hosted BMS. Preserve independent requester/state tracking per BMS.
+Modular OOP implementation (`BmsGatewayApp`, `BmsDevice`, `ListTransferScheduler`, `DalyCanBus`, `DalyParser`, `HardwareWatchdog`, `StatusLeds`, centralized `AppConfig.hpp` with `static_assert` invariants). Registers hosted nodes before `deos_can_transport_init()` so hardware RX filters accept unicast frames for `0x30`, `0x20`, and `0x21`, configures per-node `deos_set_node_info_for_node()` (`BMS_GATEWAY`: `SYSTEM|DIAGNOSTIC`; `BMS_MAIN`/`BMS_AUX`: `SYSTEM|BMS|DIAGNOSTIC`), and implements full `ICD_BMS` (`GET_STATUS`/`STATUS` + pub/sub `DEOS_CMD_BMS_STATUS`, `GET_CELL_VOLTAGES`/`CELL_VOLTAGE`, `GET_TEMPERATURES`/`TEMPERATURE`, `GET_BALANCING`/`BALANCING`) plus `SYSTEM/RESET_NODE` and `DIAGNOSTIC/GET_HEALTH`. List responses stream non-blockingly at 100 ms intervals via `k_work_delayable` (`ListTransferScheduler`) with strict ICD `index=0x00, value=0x00` `END_OF_LIST`. Parses Daly `0x90`, `0x91`, `0x92`, `0x94` (dynamic cell/sensor count), `0x95`, `0x96` (NTC temperatures), `0x4D`, `0x4F`, `0x98`, monitors `fdcan1`/`fdcan2` Bus-Off (`DEOS_FAULT_GW_FD_BUS_OFF`/`GW_CAN_BUS_OFF`), invalid frames/measurements (`0x0504`/`0x0408`), and cell imbalance (`0x0406`). `BMS_GATEWAY` enters `STANDBY` at boot; `BMS_MAIN`/`BMS_AUX` remain in `INIT` until first valid Daly telemetry arrives, then transition to `STANDBY` with a boot heartbeat (if an active pack drops offline mid-operation, raises `DEOS_FAULT_COMMUNICATION_TIMEOUT (CRITICAL)`). Optional release overlay: `apps/bms_gateway/prj_release.conf`.
 
 ### diagnosis_control_node
 
@@ -361,7 +362,7 @@ Validation minimum:
 | CAN behavior | `deos_can.h`, `deos_can_transport.c`, `deos_can_codec.c`, target app overlay |
 | LoRa/UART | `docs/DEOS_ARCHITECTURE_KNOWLEDGE.md`, `uart_lora.cpp/.hpp`, matching Python test/framing code |
 | Ethernet | `apps/main_node/src/transport/EthUdpTransport.*`, `TransportManager.*`, routing policy, network config |
-| BMS | `apps/bms_gateway/src/*`, BMS payload structs/commands, relevant ICD document only if code is ambiguous |
+| BMS | `apps/bms_gateway/src/AppConfig.hpp`, `BmsGatewayApp.*`, `bms/*`, `daly/*`, BMS payload structs/commands, `docs/icd/ICD_BMS.tex` |
 | Faults | `deos_fault.h`, public fault API, call sites in target app |
 | Pub/sub/heartbeat | public subscription APIs, `deos_subscription.c`, `deos_network.c`, target handlers |
 | Wire format | `deos_types.h`, `deos_icd.h`, `deos_frame.h/.c`, transport codec; compare portable `deos_protocol` mirror |

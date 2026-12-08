@@ -1,4 +1,10 @@
-/* KARTA ÖZEL OVERLAY DOSYASI */
+/* KARTA OZEL OVERLAY DOSYASI (NUCLEO-H563ZI) */
+/ {
+    aliases {
+        led2 = &red_led_1;
+    };
+};
+
 &pinctrl {
     fdcan2_rx_pb5: fdcan2_rx_pb5 {
         pinmux = <STM32_PINMUX('B', 5, AF9)>;

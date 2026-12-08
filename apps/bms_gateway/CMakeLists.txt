@@ -1,12 +1,22 @@
 cmake_minimum_required(VERSION 3.20.0)
 
+set(DTC_OVERLAY_FILE
+    "${CMAKE_CURRENT_LIST_DIR}/app.overlay"
+    "${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay"
+)
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(deos_bms_gateway)
 
-target_sources(app PRIVATE 
+target_sources(app PRIVATE
     src/main.cpp
-    src/bms_gateway.cpp
-    src/daly_parser.cpp
+    src/BmsGatewayApp.cpp
+    src/bms/BmsDevice.cpp
+    src/bms/ListTransferScheduler.cpp
+    src/daly/DalyCanBus.cpp
+    src/daly/DalyParser.cpp
+    src/io/StatusLeds.cpp
+    src/system/HardwareWatchdog.cpp
 
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c
@@ -27,3 +37,5 @@ target_sources(app PRIVATE
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)
 zephyr_include_directories(../../lib/deos_transport_can/include)
+
+target_compile_options(app PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>)

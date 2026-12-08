@@ -1,147 +1,80 @@
-# DEOS BMS Gateway (Advanced Node & Protocol Proxy)
+# DEOS BMS Gateway (`apps/bms_gateway`)
 
-DEOS BMS Gateway, DEOS (CAN-FD) iletişim omurgası ile **Daly BMS** donanımları (Classic CAN) arasında çift yönlü iletişim sağlayan, otonom proxy ve protokol çeviricidir. 
-
-Bu uygulamanın ana amacı, donanım düzeyinde kapalı bir protokol kullanan Daly BMS cihazlarını, DEOS omurgası üzerinde standart ve bağımsız birer DEOS Node'u gibi göstermektir. Sistem, her iki batarya donanımını (BMS Main ve BMS Aux) soyutlayarak omurgaya entegre eder.
+DEOS BMS Gateway, DEOS **CAN-FD (500 kbps / 2 Mbps)** omurgası ile **Daly Smart BMS** donanımları (**Classic CAN 250 kbps**) arasında tam asenkron, thread-safe ve `DOC-ICD-NODE-BMS-012` (Protokol v1.2 / `0x12`) uyumlu köprü uygulamasıdır.
 
 ---
 
-## 🏗 Sistem Mimarisi
+## Sistem Mimarisi ve Mantıksal Düğümler
 
-BMS Gateway, DEOS Core (omurga kütüphanesi) ile Daly BMS'ler (donanım katmanı) arasında asenkron bir köprü kurar.
+Gateway tek bir STM32H5/H7 MCU üzerinde `deos_register_local_node()` ile **3 bağımsız DEOS düğümü** sunar:
 
-```mermaid
-graph TD
-    subgraph DEOS Backbone [DEOS CAN-FD Backbone]
-        N1[Other Nodes]
-    end
+| Node ID | Sembol | Desteklenen Servisler | Rol |
+|---:|---|---|---|
+| `0x30` | `DEOS_NODE_BMS_GATEWAY` | `SYSTEM`, `DIAGNOSTIC` | Fiziksel köprü, hat/iletişim sağlığı |
+| `0x20` | `DEOS_NODE_BMS_MAIN` | `SYSTEM`, `BMS`, `DIAGNOSTIC` | Ana batarya mantıksal BMS düğümü (Daly Board `0x02`) |
+| `0x21` | `DEOS_NODE_BMS_AUX` | `SYSTEM`, `BMS`, `DIAGNOSTIC` | Yardımcı batarya mantıksal BMS düğümü (Daly Board `0x01`) |
 
-    subgraph BMS Gateway [BMS Gateway Application]
-        GW[Gateway Core - Node 0x30]
-        Proxy1[Virtual Node: BMS_MAIN 0x20]
-        Proxy2[Virtual Node: BMS_AUX 0x21]
-        
-        GW --- Proxy1
-        GW --- Proxy2
-    end
+> Not: `DEOS_SERVICE_BMS (0x04)` yalnızca `BMS_MAIN` ve `BMS_AUX` üzerinde kayıtlıdır; `BMS_GATEWAY` üzerinde desteklenmez (`ICD_BMS` §2–§3).
 
-    subgraph Hardware [Physical BMS Units]
-        Daly1[Daly BMS Main - ID 0x01]
-        Daly2[Daly BMS Aux - ID 0x02]
-    end
+### Modüler Kaynak Yapısı
 
-    N1 <==>|FDCAN1| GW
-    Proxy1 -.->|FDCAN2| Daly1
-    Proxy2 -.->|FDCAN2| Daly2
+```text
+apps/bms_gateway/src/
+├── AppConfig.hpp                  # Merkezi sabitler, Daly/ICD profilleri ve static_assert kontrolleri
+├── main.cpp                       # Minimal Zephyr giriş noktası
+├── BmsGatewayApp.hpp/.cpp         # Başlatma orkestratörü, DEOS handler'lar, state/reset ve yoklama
+├── bms/
+│   ├── BmsDevice.hpp/.cpp         # Mutex korumalı telemetri önbelleği, min/max, alarm ve comm WD
+│   └── ListTransferScheduler.*    # Non-blocking 100 ms k_work_delayable liste aktarım motoru
+├── daly/
+│   ├── DalyProtocol.hpp           # Daly 29-bit Classic CAN ID ve veri yapıları
+│   ├── DalyParser.hpp/.cpp        # 0x90/0x91/0x92/0x94/0x95/0x96/0x4D/0x4F/0x98 çözücü
+│   └── DalyCanBus.hpp/.cpp        # fdcan2 asenkron RX/TX kuyrukları ve Bus-Off denetimi
+├── io/
+│   └── StatusLeds.hpp/.cpp        # Durum ve Daly bağlantı LED göstergeleri
+└── system/
+    └── HardwareWatchdog.hpp/.cpp  # STM32 IWDG (500 ms) ve hwinfo reset sebebi raporu
 ```
 
-### Virtual (Local) Node Mekanizması
-Gateway, ağa fiziksel olarak tek bir CAN arayüzünden (`fdcan1`) bağlansa da, `deos_register_local_node()` API'sini kullanarak ağda **3 farklı Node** gibi davranır:
-- **`0x30` DEOS_NODE_BMS_GATEWAY:** Kendi yönlendirme arayüzü ve iletişim hataları için.
-- **`0x20` DEOS_NODE_BMS_MAIN:** Daly Board 1'in doğrudan DEOS'taki yansıması.
-- **`0x21` DEOS_NODE_BMS_AUX:** Daly Board 2'nin doğrudan DEOS'taki yansıması.
-
 ---
 
-## 🧵 Thread ve Cache Mimarisi
+## Protokol Eşleme ve ICD Uyumu
 
-Gateway asenkron bir mimariyle çalışır ve DEOS ağ trafiğini boğmamak için **Cache (Önbellek) Mekanizması** kullanır. Cihaz içindeki akış 3 ana iş parçacığı (thread) ve 1 kesme (ISR) üzerinde yürütülür:
-
-### 1. Daly Polling Thread (`polling_thread_id`)
-BMS cihazları kendi kendilerine düzenli veri yollamazlar. Polling Thread, her iki cihaza da 100ms/200ms bekleme süreleriyle döngüsel olarak şu istekleri (`0x1800XXXX`) atar:
-- `0x90`: Batarya Genel Durumu (Voltaj, Akım, SOC)
-- `0x95`: Hücre Voltajları (Döngüsel frame index ile)
-- `0x4D` & `0x4F`: Hücre Balancing Durumları
-- `0x98`: Fiziksel Sensör ve Alarm Durumları
-
-### 2. Daly RX ISR ve RX Thread (`gateway_thread_id`)
-Classic CAN (`fdcan2`) üzerinden gelen paketler anında bir Message Queue (`daly_can_rx_queue`) içine aktarılır. `daly_rx_thread` bu kuyruğu okuyarak `DalyParser` sınıfı aracılığıyla bit seviyesinde verileri çözer ve Gateway'in dahili RAM önbelleğine (`DeosBmsStatus` struct) yazar.
-
-### 3. DEOS MSG Handler (Cache Freshness)
-Ağdaki bir cihaz (örneğin Dashboard veya VCU), `DEOS_NODE_BMS_MAIN` cihazından bilgi istediğinde, Gateway önce önbelleğin tazeliğini (`BMS_CACHE_FRESHNESS_MS`, varsayılan: 500ms) kontrol eder:
-- Veri taze ise: Gateway, BMS'i hiç yormadan anında `DEOS_CLASS_RESPONSE` üretir.
-- Veri bayat ise: Talebi beklemeye alır (Pending Request), Daly BMS'ten güncel veriyi çeker çekmez DEOS'a yollar.
-
----
-
-## ⚡ Protokol Çeviri ve Veri Haritalama (Mapping)
-
-Daly'den gelen tescilli 8-byte payload'lar, `ICD_BMS.tex` dökümanına tam uyumlu DEOS struct yapılarına dönüştürülür:
-
-| Daly CAN ID | Daly Verisi | DEOS Komutu | Çeviri Mantığı |
+| Daly CAN ID | Daly Verisi | DEOS Çıktısı | Not |
 |---|---|---|---|
-| `0x90` | Pack Status | `DEOS_CMD_BMS_STATUS` | Voltaj, akım ve SOC 0.1 çarpanından DEOS standart çözünürlüğüne kaydırılır. |
-| `0x95` | Cell Volts | `DEOS_CMD_BMS_CELL_VOLTAGE` | Her 3 hücrede bir gelen frame parse edilir, DEOS'a 1'den başlayan endekslerle tek tek 16 frame olarak basılır. |
-| `0x4D/4F` | Balancing | `DEOS_CMD_BMS_BALANCING` | Bitmask yapısı çözümlenir, 16 bitlik maske taranıp hangi hücrenin aktif/pasif olduğu listelenir, liste 0x00 ile bitirilir. |
-| `0x98` | Alarms | `DEOS_FAULT_RAISE` | Byte0 ve Byte1'deki bitler taranır, DEOS Fault API'sine yönlendirilir. |
+| `0x90` | Pack V / I / SOC | `DEOS_CMD_BMS_STATUS (0x02)` | Explicit little-endian 16-byte payload |
+| `0x91` / `0x95` | Min/Max ve Hücre Voltajları | `DEOS_CMD_BMS_CELL_VOLTAGE (0x04)` | Aktif hücre dizisinden gerçek min/max hesaplama; 100 ms arayla 1-tabanlı liste + `0x00` `END_OF_LIST` |
+| `0x92` / `0x96` | Min/Max ve NTC Sıcaklıkları | `DEOS_CMD_BMS_TEMPERATURE (0x06)` | `bms_temperature` max sensör ile güncellenir; 100 ms arayla 1-tabanlı liste + `0x00` `END_OF_LIST` |
+| `0x94` | Status Info 1 | `cell_count`, `temperature_sensor_count` | Dinamik hücre ve sıcaklık sensörü sayısı |
+| `0x4D` / `0x4F` | Balancing Durumu / Maskesi | `DEOS_CMD_BMS_BALANCING (0x08)` | 100 ms arayla 1-tabanlı liste + `{0x00, 0x00}` `END_OF_LIST` |
+| `0x98` | Daly Alarm Bitleri | `0x0400`–`0x0408` BMS Fault'ları | İlgili `BMS_MAIN` / `BMS_AUX` kimliği altında yükseltilir |
+
+### Durum Makinesi ve Güvenlik
+
+- `BMS_GATEWAY`, açılışta `INIT -> STANDBY` geçişi yapar ve tek seferlik boot `HEARTBEAT` yayınlar.
+- `BMS_MAIN` ve `BMS_AUX`, kendi fiziksel Daly kartından ilk geçerli telemetri gelene kadar `DEOS_STATE_INIT` durumunda bekler (fiziksel batarya yokken `main_node` aracı `READY` yapamaz); ilk geçerli pakette `STANDBY` durumuna geçip boot `HEARTBEAT` yayınlar.
+- Çalışma sırasında çevrimiçi bir Daly bataryasıyla iletişim kesilirse (`kBmsCommTimeoutMs`), `BMS_GATEWAY` üzerinde `GW_MAIN_COMM_LOST` / `GW_AUX_COMM_LOST` (`ERROR`) ve ilgili BMS üzerinde `DEOS_FAULT_COMMUNICATION_TIMEOUT` (`CRITICAL`) yükseltilir.
+- Hem `fdcan1` (`DEOS_FAULT_GW_FD_BUS_OFF`) hem `fdcan2` (`DEOS_FAULT_GW_CAN_BUS_OFF`) Bus-Off izlenir; `DEOS_FAULT_BMS_CELL_IMBALANCE (0x0406)` ve `DEOS_FAULT_BMS_INVALID_MEASUREMENT (0x0408)` otomatik denetlenir.
 
 ---
 
-## 🚨 Gelişmiş Fault (Hata) Yönetimi
+## Donanım ve Derleme
 
-BMS Gateway, hem donanımsal iletişim hatlarına hem de batarya paketlerinin güvenliğine dair tam teşekküllü bir **Fault Supervisor** görevi görür. Hatalar (Faults), oluştukları katmana göre farklı Node ID'ler ile fırlatılır.
-
-### Gateway Hataları (Node: `0x30`, Global ICD `0x0500+`)
-Eğer Gateway, BMS'lerin birinden fiziksel olarak veri alamazsa (`BMS_TIMEOUT_MS` aşılırsa), doğrudan iletişim koptuğunu ilan eder:
-- `DEOS_FAULT_GW_MAIN_COMM_LOST (0x0500)`: Ana batarya ile iletişim kesildi!
-- `DEOS_FAULT_GW_AUX_COMM_LOST (0x0501)`: Yedek batarya ile iletişim kesildi!
-
-### Batarya Sensör Hataları (Node: `0x20` / `0x21`, Global ICD `0x0400+`)
-Gateway, Daly `0x98` Alarm frame'ini çözdüğünde (Parse) fiziksel bir tehlike sezerse (Örn: Hücre voltajı çok yükselmişse), hatayı *Gateway olarak değil*, tehlikede olan *Batarya olarak* bildirir:
-- `DEOS_FAULT_BMS_PACK_OVERVOLTAGE (0x0400)`
-- `DEOS_FAULT_BMS_PACK_UNDERVOLTAGE (0x0401)`
-- `DEOS_FAULT_BMS_CHARGE_OVERCURRENT (0x0402)`
-- `DEOS_FAULT_BMS_DISCHARGE_OVERCURRENT (0x0403)`
-- `DEOS_FAULT_BMS_OVERTEMPERATURE (0x0404)`
-- `DEOS_FAULT_BMS_UNDERTEMPERATURE (0x0405)`
-- `DEOS_FAULT_BMS_INTERNAL_ERROR (0x0407)`
-
-Gateway iletişim veya tehlike durumu düzeldiğinde, otonom olarak `deos_fault_set_inactive()` komutunu göndererek hatayı temizler.
-
----
-
-## 🔌 Donanım Konfigürasyonu (Pinmux)
-
-Nucleo-H563ZI kartında cihaz ağaç (DeviceTree / `app.overlay`) ayarlamaları şu şekildedir:
-
-1. **`fdcan1` (DEOS Network):** 
-   - `PD0` (RX) / `PD1` (TX)
-   - 1 Mbps / 5 Mbps (CAN-FD)
-2. **`fdcan2` (Daly Classic CAN):**
-   - `PB5` (RX) / `PB6` (TX)
-   - 250 kbps (Classic CAN) - DALY BMS'nin fabrika ayarındaki baudrate'i ile eşleşmelidir.
-
-> **Uyarı:** CAN-FD hatlarında 120 Ohm sonlandırma dirençleri (Termination resistor) bulunmalıdır. Özellikle PB5 ve PB6 pinlerine bağlayacağınız CAN Transceiver'in 3.3V mantık seviyesini desteklediğinden (veya level shifter kullanıldığından) emin olun.
-
----
-
-## 🚀 Derleme ve Yükleme
-
-Zephyr build sistemini kullanarak firmware'i derlemek için:
+- **`fdcan1` (`deos-can` / `zephyr,can-primary`):** `PD0` (RX) / `PD1` (TX) — 500 kbps arbitration, 2 Mbps data (CAN-FD)
+- **`fdcan2` (`daly-can`):** `PB5` (RX) / `PB6` (TX) — 250 kbps (Classic CAN)
 
 ```bash
-# Zephyr ortamını aktif edin
 source ~/zephyrproject/.venv/bin/activate
 
-# BMS Gateway uygulamasını H563ZI için derleyin
-west build -p -b nucleo_h563zi apps/bms_gateway
+# NUCLEO-H563ZI (Debug)
+west build -b nucleo_h563zi apps/bms_gateway -d build/bms_gateway --pristine
+
+# NUCLEO-H563ZI (Release)
+west build -b nucleo_h563zi apps/bms_gateway -d build/bms_gateway_release --pristine -- -DOVERLAY_CONFIG=prj_release.conf
+
+# NUCLEO-H7A3ZI-Q
+west build -b nucleo_h7a3zi_q apps/bms_gateway -d build/bms_gateway_h7 --pristine
+
+# Yükleme
+west flash -d build/bms_gateway
 ```
-
-PyOCD, STM32CubeProgrammer veya OpenOCD kullanarak cihaza yazın:
-```bash
-west flash
-```
-
----
-
-## 🛠 Sorun Giderme (Troubleshooting)
-
-- **`[err] can_stm32fd: CAN pinctrl setup failed (-2)`:** 
-  Bu hata, `app.overlay` dosyasında `fdcan2` için pin atamalarının (PB5/PB6) hatalı yapılandırıldığı veya Zephyr Pinctrl nodunun devre dışı olduğu durumlarda oluşur. DeviceTree pinmux ayarlarını kontrol edin.
-- **Log'larda sürekli `BMS Board X Comm Lost` uyarısı:** 
-  - BMS kapalı olabilir.
-  - CAN_H ve CAN_L kabloları ters bağlanmış olabilir.
-  - İki CAN hattı arasındaki baudrate (hız) eşleşmiyor olabilir.
-  - Ortak GND (Toprak) bağlanmamış olabilir.
-- **Tüm değerler 0 (sıfır) dönüyor:** 
-  Daly BMS, uyku moduna (sleep mode) geçmiş olabilir. Daly BMS'i uyandırmak için UART veya BLE modülü tetiklenmeli veya sistem üzerinden bir wake-up paketi yollanmalıdır.
