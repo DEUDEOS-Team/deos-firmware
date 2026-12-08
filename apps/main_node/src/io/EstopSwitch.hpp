@@ -2,6 +2,7 @@
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <stdint.h>
 
 /**
@@ -46,5 +47,5 @@ private:
     struct gpio_callback cb_data_{};
     struct k_sem edge_sem_{};
     bool ready_ = false;
-    mutable bool read_fault_logged_ = false;
+    mutable atomic_t read_fault_logged_ = ATOMIC_INIT(0);
 };

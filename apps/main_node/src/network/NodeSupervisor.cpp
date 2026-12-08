@@ -307,6 +307,10 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
 }
 
 bool NodeSupervisor::is_autonomy_liveness_message(const deos_message_t &msg) {
+    if (msg.source != DEOS_NODE_ROS_BRIDGE) {
+        return false;
+    }
+
     /* Active vehicle actuation commands from autonomy */
     if (msg.message_class == DEOS_CLASS_COMMAND) {
         return (msg.service == DEOS_SERVICE_TRACTION ||

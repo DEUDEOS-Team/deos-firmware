@@ -12,16 +12,24 @@ LOG_MODULE_DECLARE(main_node_app);
  */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(estop), okay)
 #define ESTOP_SW_NODE            DT_ALIAS(estop)
+#define ESTOP_HAS_GPIO_ALIAS     1
 #define ESTOP_USING_DEV_FALLBACK 0
 #elif DT_NODE_HAS_STATUS(DT_ALIAS(sw0), okay)
 #define ESTOP_SW_NODE            DT_ALIAS(sw0)
+#define ESTOP_HAS_GPIO_ALIAS     1
 #define ESTOP_USING_DEV_FALLBACK 1
 #else
-#error "Unsupported board: neither 'estop' nor 'sw0' devicetree alias is defined"
+#define ESTOP_HAS_GPIO_ALIAS     0
+#define ESTOP_USING_DEV_FALLBACK 0
 #endif
 
 EstopSwitch::EstopSwitch()
-    : pin_(GPIO_DT_SPEC_GET_OR(ESTOP_SW_NODE, gpios, {0})) {
+#if ESTOP_HAS_GPIO_ALIAS
+    : pin_(GPIO_DT_SPEC_GET_OR(ESTOP_SW_NODE, gpios, {0}))
+#else
+    : pin_{}
+#endif
+{
     k_sem_init(&edge_sem_, 0, 1);
 }
 
@@ -36,7 +44,7 @@ void EstopSwitch::edge_isr_cb(const struct device *port,
 
 int EstopSwitch::init() {
     ready_ = false;
-    read_fault_logged_ = false;
+    atomic_set(&read_fault_logged_, 0);
 
 #if ESTOP_USING_DEV_FALLBACK
     LOG_WRN("E-STOP using dev-board fallback alias 'sw0'; define dedicated 'estop' alias for vehicle hardware");
@@ -81,15 +89,14 @@ bool EstopSwitch::is_triggered() const {
     const int val = gpio_pin_get_dt(&pin_);
     if (val < 0) {
         /* Fail-safe: GPIO read error must never be treated as E-STOP released */
-        if (!read_fault_logged_) {
+        if (atomic_cas(&read_fault_logged_, 0, 1)) {
             LOG_ERR("E-STOP GPIO read error (%d) -> fail-safe TRIGGERED", val);
             deos_fault_raise(DEOS_FAULT_ESTOP_HARDWARE_FAULT, DEOS_FAULT_SEVERITY_ERROR);
-            read_fault_logged_ = true;
         }
         return true;
     }
 
-    read_fault_logged_ = false;
+    atomic_set(&read_fault_logged_, 0);
     return val > 0;
 }
 

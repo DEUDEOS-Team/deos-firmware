@@ -111,18 +111,23 @@ void EthUdpTransport::rx_thread() {
             continue;
         }
 
-        if (deos_feed_frame(rx_buf + 1, rx_len, cfg_.transport_id) == 0) {
-            const int64_t now = k_uptime_get();
-            k_mutex_lock(&rx_ts_lock_, K_FOREVER);
-            last_rx_ms_ = now;
-            k_mutex_unlock(&rx_ts_lock_);
+        deos_message_t decoded{};
+        const int dec_rc = deos_frame_decode(rx_buf + 1, rx_len, &decoded);
+        if (dec_rc != 0) {
+            LOG_WRN("%s corrupt DEOS frame (%d)", cfg_.label, dec_rc);
+            deos_fault_raise(DEOS_FAULT_FRAME_DECODE_FAILED, DEOS_FAULT_SEVERITY_WARNING);
+            continue;
+        }
 
-            if (cfg_.on_valid_rx_cb) {
-                deos_message_t decoded{};
-                if (deos_frame_decode(rx_buf + 1, rx_len, &decoded) == 0) {
-                    cfg_.on_valid_rx_cb(decoded, now, cfg_.on_valid_rx_ctx);
-                }
-            }
+        deos_feed_message(&decoded, cfg_.transport_id);
+
+        const int64_t now = k_uptime_get();
+        k_mutex_lock(&rx_ts_lock_, K_FOREVER);
+        last_rx_ms_ = now;
+        k_mutex_unlock(&rx_ts_lock_);
+
+        if (cfg_.on_valid_rx_cb) {
+            cfg_.on_valid_rx_cb(decoded, now, cfg_.on_valid_rx_ctx);
         }
     }
 }

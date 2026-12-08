@@ -219,4 +219,7 @@ void ImuSensor::init() {
         deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED,
                                   DEOS_FAULT_SEVERITY_WARNING);
     }
+
+    /* IMU owns its own boot lifecycle: INIT -> STANDBY once NVS/self-init completes */
+    (void)deos_state_set_for_node(DEOS_NODE_IMU, DEOS_STATE_STANDBY);
 }
