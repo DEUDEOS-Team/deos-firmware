@@ -2,6 +2,7 @@
 
 #include <deos/deos_icd.h>
 #include <deos/deos_state.h>
+#include <vehicle/safety_config.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -187,20 +188,11 @@ inline constexpr size_t kCriticalEcuCount =
 /* ========================================================================= *
  *  Fiziksel E-STOP Sahipligi (SAFE Durum Yetki Listesi)
  *
- *  Fiziksel acil durdurma (mantar) butonunu dogrudan GPIO uzerinden okuyan
- *  dugumler burada tanimlanir. Operatör dugumleri (GROUND_CONTROL, TEXTUAL,
- *  DIAG_TOOL) her zaman SAFE yetkisine sahiptir; bunlara ek olarak yalnizca
- *  bu listedeki arac dugumleri DEOS_STATE_SAFE gecisi tetikleyebilir.
- *
- *  Ornek:
- *    - Yalnizca Main uzerinde:       { DEOS_NODE_MAIN_STM32 }
- *    - Traction'a tasindiginda:      { DEOS_NODE_TRACTION }
- *    - Cift mantar buton (Main+Tr):  { DEOS_NODE_MAIN_STM32, DEOS_NODE_TRACTION }
+ *  Tek dogruluk kaynagi apps/common/include/vehicle/safety_config.h icindeki
+ *  DEOS_VEHICLE_ESTOP_OWNERS makrosudur; tum ECU'lar ayni listeden beslenir.
  * ========================================================================= */
 
-inline constexpr deos_node_id_t kEstopOwnerNodes[] = {
-    DEOS_NODE_MAIN_STM32,
-};
+inline constexpr deos_node_id_t kEstopOwnerNodes[] = DEOS_VEHICLE_ESTOP_OWNERS;
 
 inline constexpr size_t kEstopOwnerCount =
     sizeof(kEstopOwnerNodes) / sizeof(kEstopOwnerNodes[0]);

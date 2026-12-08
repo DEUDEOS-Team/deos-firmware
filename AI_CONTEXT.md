@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 2c03a0a4db5870da96d15d69fa32d291f3e636f8
+  firmware: e03b9a7756a8989afcd9d25367c3c73acd994c24
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: d6c1782dd5c7ddf033166f3f9e736baa46c86826
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -45,6 +45,7 @@ Mutation boundary:
 
 ```text
 apps/                       independently built Zephyr applications
+  common/                   shared C/C++ vehicle-wide headers (e.g. include/vehicle/safety_config.h)
   main_node/                central router/gateway, state authority, lighting, IMU, LoRa, Ethernet, CAN
   traction/                 CAN-FD traction endpoint, current active endpoint example
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
@@ -191,7 +192,7 @@ TRACTION..BMS_GATEWAY: CAN_FD
 otherwise: UNKNOWN/drop
 ```
 
-Invariant: Split Horizon & Router Ingress ACL. A received packet is not forwarded back to its ingress transport. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `DIAG_TOOL`/`TEXTUAL` only on `ETH_TEXTUAL`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` only on `CAN_FD`; never `MAIN_STM32`/`IMU`/broadcast/invalid), and Layer 2 enforces role-based command authorization (`OPERATOR` = `GROUND_CONTROL`/`TEXTUAL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`AppConfig::kEstopOwnerNodes[]`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator `COMMAND`s require `OPERATOR` or `AUTONOMY`; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
+Invariant: Split Horizon & Router Ingress ACL. A received packet is not forwarded back to its ingress transport. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `DIAG_TOOL`/`TEXTUAL` only on `ETH_TEXTUAL`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` only on `CAN_FD`; never `MAIN_STM32`/`IMU`/broadcast/invalid), and Layer 2 enforces role-based command authorization (`OPERATOR` = `GROUND_CONTROL`/`TEXTUAL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, consumed by `AppConfig::kEstopOwnerNodes[]` and `deos_vehicle_register_safe_sources()`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator `COMMAND`s require `OPERATOR` or `AUTONOMY`; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
 
 Broadcast intent:
 
@@ -357,7 +358,7 @@ Validation minimum:
 | Task | Read after this file |
 |---|---|
 | New endpoint/node | `apps/traction/src/main.c`, its CMake/config/overlays, public `deos.h`, `deos_types.h`, exact ICD enum/payload |
-| Main router/state | `apps/main_node/src/MainApp.cpp/.hpp`, `AppConfig.hpp`, `EstopCoordinator.*`, `NodeSupervisor.*`, `AccessPolicy.*`, `deos_router.c`, `deos_dispatch.c`, `deos_state.c` |
+| Main router/state | `apps/common/include/vehicle/safety_config.h`, `apps/main_node/src/MainApp.cpp/.hpp`, `AppConfig.hpp`, `EstopCoordinator.*`, `NodeSupervisor.*`, `AccessPolicy.*`, `deos_router.c`, `deos_dispatch.c`, `deos_state.c` |
 | CAN behavior | `deos_can.h`, `deos_can_transport.c`, `deos_can_codec.c`, target app overlay |
 | LoRa/UART | `docs/DEOS_ARCHITECTURE_KNOWLEDGE.md`, `uart_lora.cpp/.hpp`, matching Python test/framing code |
 | Ethernet | `apps/main_node/src/transport/EthUdpTransport.*`, `TransportManager.*`, routing policy, network config |

@@ -42,6 +42,7 @@ target_sources(app PRIVATE
     ../../lib/deos_transport_can/src/deos_can_codec.c
 )
 
+zephyr_include_directories(../common/include)
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)
 zephyr_include_directories(../../lib/deos_transport_can/include)

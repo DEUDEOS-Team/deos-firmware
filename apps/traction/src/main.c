@@ -19,6 +19,7 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
+#include <vehicle/safety_config.h>
 #include <stdlib.h>
 #include <errno.h>
 
@@ -584,6 +585,7 @@ int main(void)
     /* System Handlers (GET_STATE / SET_STATE handled automatically by deos_state) */
     deos_state_allow_source(DEOS_NODE_MAIN_STM32);
     deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
+    deos_vehicle_register_safe_sources(DEOS_NODE_TRACTION);
     deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
 
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
