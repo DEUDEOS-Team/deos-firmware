@@ -3,10 +3,10 @@
 #include <deos/deos.h>
 #include <stdint.h>
 #include "calibration/CalibrationManager.hpp"
-#include "io/EstopSwitch.hpp"
 #include "io/ImuSensor.hpp"
 #include "io/LightingController.hpp"
 #include "network/NodeSupervisor.hpp"
+#include "system/EstopCoordinator.hpp"
 #include "system/HardwareWatchdog.hpp"
 #include "transport/TransportManager.hpp"
 
@@ -52,7 +52,7 @@ private:
 
     NodeSupervisor node_supervisor_;
     LightingController lighting_controller_;
-    EstopSwitch estop_switch_;
+    EstopCoordinator estop_coordinator_;
     HardwareWatchdog hw_watchdog_;
     ImuSensor imu_sensor_;
     CalibrationManager calibration_manager_;

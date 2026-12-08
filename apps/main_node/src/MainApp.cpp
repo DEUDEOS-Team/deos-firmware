@@ -59,12 +59,10 @@ int MainApp::validate_state_transition(deos_state_t current_state,
         }
     }
 
-    /* Physical E-STOP interlock: block arming, calibration, or recovery while pressed or faulted */
-    if ((!estop_switch_.is_ready() || estop_switch_.is_triggered()) &&
-        requested_state != DEOS_STATE_SAFE &&
-        requested_state != DEOS_STATE_FAULT) {
-        LOG_WRN("Transition to %s rejected: physical E-STOP is active or uninitialized",
-                deos_state_name(requested_state));
+    /* Unified local + remote physical E-STOP interlock */
+    if (!estop_coordinator_.allows_state_transition(current_state, requested_state)) {
+        LOG_WRN("Transition %s -> %s rejected: physical E-STOP interlock is active",
+                deos_state_name(current_state), deos_state_name(requested_state));
         return -EACCES;
     }
 
@@ -89,11 +87,16 @@ void MainApp::on_state_changed(deos_state_t old_state,
                                deos_state_t new_state,
                                deos_node_id_t requester,
                                bool from_global_broadcast) {
-    ARG_UNUSED(requester);
-
     /* Apply local safety / exterior lighting effects before any transport operation */
     lighting_controller_.update(new_state, k_uptime_get_32());
     LOG_INF("System State changed to: %s", deos_state_name(new_state));
+
+    /*
+     * Defense-in-depth for remote E-STOP owners (e.g. TRACTION): ensure all CAN
+     * ECUs enter SAFE immediately via MAIN_STM32 authority even if not reflashed.
+     */
+    estop_coordinator_.reassert_remote_safe_on_can(
+        old_state, new_state, requester, from_global_broadcast);
 
     /*
      * Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it).
@@ -116,7 +119,7 @@ void MainApp::on_state_changed(deos_state_t old_state,
 }
 
 bool MainApp::is_estop_triggered() const {
-    return estop_switch_.is_triggered();
+    return estop_coordinator_.is_estop_active();
 }
 
 bool MainApp::are_all_critical_nodes_ready() const {
@@ -127,7 +130,7 @@ int MainApp::init() {
     int ret = lighting_controller_.init();
     if (ret != 0) return ret;
 
-    ret = estop_switch_.init();
+    ret = estop_coordinator_.init_hardware();
     if (ret != 0) return ret;
 
     ret = hw_watchdog_.init();
@@ -167,11 +170,12 @@ int MainApp::init() {
     deos_state_allow_source(DEOS_NODE_TEXTUAL);
     deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
     deos_state_allow_source(DEOS_NODE_ROS_BRIDGE);
+    estop_coordinator_.configure_policy(node_supervisor_);
     deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
 
     /* Hosted IMU and vehicle-wide calibration orchestrator */
     imu_sensor_.init();
-    calibration_manager_.init(estop_switch_);
+    calibration_manager_.init(estop_coordinator_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
     ret = transport_manager_.init_all(MainApp::autonomy_rx_activity_cb, &node_supervisor_);
@@ -201,11 +205,7 @@ void MainApp::run() {
     /* Start initial critical-node discovery while in INIT */
     node_supervisor_.begin_boot_discovery();
 
-    bool last_estop_state = estop_switch_.is_triggered();
-    if (last_estop_state) {
-        LOG_ERR("!!! E-STOP ACTIVE AT BOOT -> SAFE !!!");
-        deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
-    } else {
+    if (!estop_coordinator_.handle_boot_state()) {
         set_state(DEOS_STATE_STANDBY);
     }
 
@@ -217,18 +217,8 @@ void MainApp::run() {
     }
 
     while (1) {
-        const bool estop_pressed = estop_switch_.is_triggered();
-
         /* --- HARDWARE E-STOP INTERLOCK (LATCHED SAFE) --- */
-        if (estop_pressed && !last_estop_state) {
-            LOG_ERR("!!! EMERGENCY STOP TRIGGERED !!!");
-            deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
-        } else if (!estop_pressed && last_estop_state) {
-            deos_fault_set_inactive(DEOS_FAULT_ESTOP_TRIGGERED);
-            LOG_INF("E-STOP Released. Remaining in latched %s awaiting operator SET_STATE(STANDBY).",
-                    deos_state_name(get_state()));
-        }
-        last_estop_state = estop_pressed;
+        estop_coordinator_.poll_local_edges();
 
         /* --- CALIBRATION ENGINE TICK (O(1) lockless no-op when idle) --- */
         deos_cal_tick();
@@ -242,7 +232,7 @@ void MainApp::run() {
         /* --- HARDWARE WATCHDOG FEED --- */
         hw_watchdog_.feed();
 
-        /* Sleep up to kMainLoopPeriodMs, waking immediately (<1 ms) on any E-STOP EXTI edge */
-        estop_switch_.wait_for_edge(AppConfig::kMainLoopPeriodMs);
+        /* Sleep up to kMainLoopPeriodMs, waking immediately (<1 ms) on local E-STOP EXTI edge */
+        estop_coordinator_.wait_for_next_cycle(AppConfig::kMainLoopPeriodMs);
     }
 }

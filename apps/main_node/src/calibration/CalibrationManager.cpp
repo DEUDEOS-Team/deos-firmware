@@ -1,5 +1,5 @@
 #include "CalibrationManager.hpp"
-#include "../io/EstopSwitch.hpp"
+#include "../system/IEstopStatus.hpp"
 
 #include <deos/deos_state.h>
 #include <string.h>
@@ -34,7 +34,7 @@ int CalibrationManager::cal_response_rx_cb(const deos_message_t *msg, void *user
     return 0;
 }
 
-void CalibrationManager::init(const EstopSwitch &estop) {
+void CalibrationManager::init(const IEstopStatus &estop) {
     estop_ = &estop;
     k_mutex_init(&lock_);
 
@@ -110,7 +110,7 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
     }
 
     const deos_state_t st = deos_state_get();
-    const bool estop = estop_->is_triggered();
+    const bool estop = estop_->is_estop_active();
     if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) || estop) {
         LOG_WRN("ALL_AUTO rejected: state=%u, estop=%d",
                 static_cast<unsigned>(st), estop ? 1 : 0);
@@ -141,7 +141,7 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
 
 int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
                                     uint16_t *out_fault_id) {
-    if (!estop_ || estop_->is_triggered() ||
+    if (!estop_ || estop_->is_estop_active() ||
         deos_state_get() != DEOS_STATE_CALIBRATING) {
         handle_abort();
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
@@ -316,7 +316,7 @@ void CalibrationManager::handle_abort() {
                   DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_ABORT, nullptr, 0);
     }
     if (estop_ && deos_state_get() == DEOS_STATE_CALIBRATING &&
-        !estop_->is_triggered()) {
+        !estop_->is_estop_active()) {
         deos_state_set(DEOS_STATE_STANDBY);
     }
 }

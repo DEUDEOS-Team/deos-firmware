@@ -5,13 +5,14 @@
 #include <zephyr/kernel.h>
 #include <stdint.h>
 
-class EstopSwitch;
+class IEstopStatus;
 
 /**
  * @brief Orchestrates system-wide ALL_AUTO calibration across local and CAN nodes.
  *
- * Decoupled from MainApp: queries E-STOP via EstopSwitch and global state via deos_state.
- * Thread-safe across CAN RX responses and main-loop deos_cal_tick() via lock_.
+ * Decoupled from MainApp and GPIO hardware: queries E-STOP via IEstopStatus and
+ * global state via deos_state. Thread-safe across CAN RX responses and main-loop
+ * deos_cal_tick() via lock_.
  */
 class CalibrationManager {
 public:
@@ -19,7 +20,7 @@ public:
     CalibrationManager(const CalibrationManager&) = delete;
     CalibrationManager& operator=(const CalibrationManager&) = delete;
 
-    void init(const EstopSwitch &estop);
+    void init(const IEstopStatus &estop);
 
 private:
     enum class Phase : uint8_t {
@@ -44,7 +45,7 @@ private:
                     uint16_t *out_fault_id);
     void handle_abort();
 
-    const EstopSwitch *estop_ = nullptr;
+    const IEstopStatus *estop_ = nullptr;
     struct k_mutex lock_{};
 
     Phase phase_ = Phase::IDLE;

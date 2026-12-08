@@ -16,6 +16,7 @@ target_sources(app PRIVATE
     src/io/LightingController.cpp
     src/io/EstopSwitch.cpp
     src/io/ImuSensor.cpp
+    src/system/EstopCoordinator.cpp
     src/system/HardwareWatchdog.cpp
     src/network/AccessPolicy.cpp
     src/network/EcuSession.cpp
