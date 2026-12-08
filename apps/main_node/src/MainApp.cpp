@@ -1,5 +1,6 @@
 #include "MainApp.hpp"
 #include "AppConfig.hpp"
+#include "network/AccessPolicy.hpp"
 
 #include <deos/deos_cal.h>
 #include <deos/deos_fault.h>
@@ -39,18 +40,29 @@ void MainApp::state_change_cb(deos_state_t old_state,
     app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
 }
 
-void MainApp::autonomy_rx_activity_cb(const deos_message_t &msg, int64_t now_ms, void *ctx) {
+void MainApp::autonomy_liveness_cb(int64_t now_ms, void *ctx) {
     auto *sup = static_cast<NodeSupervisor *>(ctx);
     if (sup) {
-        sup->notify_autonomy_activity(msg, now_ms);
+        sup->record_autonomy_liveness(now_ms);
     }
 }
 
 int MainApp::validate_state_transition(deos_state_t current_state,
                                        deos_state_t requested_state,
                                        deos_node_id_t requester) const {
-    /* Operator-only lock: ROS_BRIDGE cannot arm STANDBY->READY or clear SAFE/FAULT */
+    /*
+     * Mode- and role-enforced state transition rules for ROS_BRIDGE:
+     *   - Outside DEOS_MODE_AUTONOMOUS, ROS_BRIDGE may only escalate to FAULT.
+     *   - Even in DEOS_MODE_AUTONOMOUS, arming (STANDBY -> READY) and clearing
+     *     latched SAFE/FAULT strictly require operator action.
+     */
     if (requester == DEOS_NODE_ROS_BRIDGE) {
+        if (requested_state != DEOS_STATE_FAULT && !mode_manager_.is_autonomous_mode()) {
+            LOG_WRN("ROS_BRIDGE %s -> %s rejected in mode %s (AUTONOMOUS mode required)",
+                    deos_state_name(current_state), deos_state_name(requested_state),
+                    ModeManager::mode_name(mode_manager_.get_mode()));
+            return -EACCES;
+        }
         if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
             ((current_state == DEOS_STATE_SAFE || current_state == DEOS_STATE_FAULT) &&
              requested_state == DEOS_STATE_STANDBY)) {
@@ -67,8 +79,12 @@ int MainApp::validate_state_transition(deos_state_t current_state,
         return -EACCES;
     }
 
-    /* Arming gate: safety hardware (IWDG) and all critical ECUs must be ready */
+    /* Arming gate: operating mode, safety hardware (IWDG), ECUs, and RPi link (if AUTONOMOUS) */
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
+        if (mode_manager_.get_mode() == DEOS_MODE_SERVICE) {
+            LOG_WRN("STANDBY -> READY rejected in SERVICE mode (switch mode before arming)");
+            return -EACCES;
+        }
 #if defined(CONFIG_WATCHDOG)
         if (!hw_watchdog_.is_active()) {
             LOG_ERR("STANDBY -> READY rejected: hardware IWDG is not active");
@@ -77,6 +93,10 @@ int MainApp::validate_state_transition(deos_state_t current_state,
 #endif
         if (!node_supervisor_.are_all_critical_nodes_ready()) {
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
+            return -EACCES;
+        }
+        if (mode_manager_.is_autonomous_mode() && !node_supervisor_.is_autonomy_link_alive()) {
+            LOG_WRN("STANDBY -> READY rejected in AUTONOMOUS mode: ROS_BRIDGE link not alive");
             return -EACCES;
         }
     }
@@ -127,6 +147,10 @@ bool MainApp::are_all_critical_nodes_ready() const {
     return node_supervisor_.are_all_critical_nodes_ready();
 }
 
+bool MainApp::is_autonomy_link_alive() const {
+    return node_supervisor_.is_autonomy_link_alive();
+}
+
 int MainApp::init() {
     int ret = lighting_controller_.init();
     if (ret != 0) return ret;
@@ -163,7 +187,12 @@ int MainApp::init() {
     }
 
     /* Register subsystem handlers before starting transports or core */
-    node_supervisor_.init();
+    ret = mode_manager_.register_handlers();
+    if (ret != 0) {
+        return ret;
+    }
+    AccessPolicy::set_mode_provider(&mode_manager_);
+    node_supervisor_.init(mode_manager_);
     lighting_controller_.register_handlers();
 
     /* Hosted IMU (registers DEOS_NODE_IMU before state & E-STOP policies bind all local nodes) */
@@ -176,7 +205,7 @@ int MainApp::init() {
     calibration_manager_.init(estop_coordinator_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
-    ret = transport_manager_.init_all(MainApp::autonomy_rx_activity_cb, &node_supervisor_);
+    ret = transport_manager_.init_all(MainApp::autonomy_liveness_cb, &node_supervisor_);
     if (ret != 0) {
         return ret;
     }
@@ -190,6 +219,10 @@ deos_state_t MainApp::get_state() const {
 
 int MainApp::set_state(deos_state_t new_state) {
     return deos_state_set(new_state);
+}
+
+deos_mode_t MainApp::get_mode() const {
+    return mode_manager_.get_mode();
 }
 
 void MainApp::run() {

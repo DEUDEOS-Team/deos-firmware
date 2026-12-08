@@ -24,8 +24,9 @@ NodeSupervisor::NodeSupervisor() {
     }
 }
 
-void NodeSupervisor::init() {
+void NodeSupervisor::init(const IVehicleModeProvider &mode_provider) {
     k_mutex_init(&lock_);
+    autonomy_monitor_.set_mode_provider(&mode_provider);
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
@@ -271,6 +272,11 @@ void NodeSupervisor::on_subscribe_response(const deos_message_t *msg) {
 }
 
 void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
+    const int64_t now = k_uptime_get();
+    if (msg->source == DEOS_NODE_ROS_BRIDGE) {
+        autonomy_monitor_.record_liveness(now);
+    }
+
     deos_state_t reported_state = DEOS_STATE_UNKNOWN;
     if (msg->payload_len == sizeof(struct deos_heartbeat_payload)) {
         const auto *pl = reinterpret_cast<const struct deos_heartbeat_payload *>(msg->payload);
@@ -281,7 +287,6 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
         return;
     }
 
-    const int64_t now = k_uptime_get();
     const deos_state_t global_state = deos_state_get();
 
     EcuSession::EventDecision decision{};
@@ -306,46 +311,12 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     execute_event_decision(msg->source, global_state, decision);
 }
 
-bool NodeSupervisor::is_autonomy_liveness_message(const deos_message_t &msg) {
-    if (msg.source != DEOS_NODE_ROS_BRIDGE) {
-        return false;
-    }
-
-    /* Active vehicle actuation commands from autonomy */
-    if (msg.message_class == DEOS_CLASS_COMMAND) {
-        return (msg.service == DEOS_SERVICE_TRACTION ||
-                msg.service == DEOS_SERVICE_STEERING ||
-                msg.service == DEOS_SERVICE_BRAKE);
-    }
-
-    /* Dedicated autonomy node heartbeat */
-    if (msg.message_class == DEOS_CLASS_NETWORK &&
-        msg.service == DEOS_SERVICE_SYSTEM &&
-        msg.command == DEOS_CMD_SYSTEM_HEARTBEAT) {
-        return true;
-    }
-
-    return false;
+void NodeSupervisor::record_autonomy_liveness(int64_t now_ms) {
+    autonomy_monitor_.record_liveness(now_ms);
 }
 
-void NodeSupervisor::notify_autonomy_activity(const deos_message_t &msg, int64_t now_ms) {
-    if (deos_state_get() != DEOS_STATE_ACTIVE || !is_autonomy_liveness_message(msg)) {
-        return;
-    }
-
-    bool newly_armed = false;
-    k_mutex_lock(&lock_, K_FOREVER);
-    if (!autonomy_active_) {
-        autonomy_active_ = true;
-        newly_armed = true;
-    }
-    last_autonomy_rx_ms_ = now_ms;
-    k_mutex_unlock(&lock_);
-
-    if (newly_armed) {
-        LOG_INF("Autonomy watchdog armed in ACTIVE mode (owner=ROS_BRIDGE, srv=%s, cmd=0x%02X)",
-                deos_service_name(msg.service), msg.command);
-    }
+bool NodeSupervisor::is_autonomy_link_alive() const {
+    return autonomy_monitor_.is_link_alive(k_uptime_get(), AppConfig::kAutonomyReadyTimeoutMs);
 }
 
 void NodeSupervisor::tick() {
@@ -354,7 +325,6 @@ void NodeSupervisor::tick() {
 
     DeferredTickAction actions[kCriticalNodeCount];
     size_t action_count = 0;
-    bool autonomy_timed_out = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
@@ -368,20 +338,15 @@ void NodeSupervisor::tick() {
             };
         }
     }
-
-    if (global_state != DEOS_STATE_ACTIVE) {
-        autonomy_active_ = false;
-        last_autonomy_rx_ms_ = 0;
-    } else if (autonomy_active_ && (now - last_autonomy_rx_ms_ > kAutonomyTimeoutMs)) {
-        autonomy_active_ = false;
-        last_autonomy_rx_ms_ = 0;
-        autonomy_timed_out = true;
-    }
     k_mutex_unlock(&lock_);
 
-    if (autonomy_timed_out) {
-        LOG_ERR("!!! AUTONOMY WATCHDOG CRITICAL FAULT !!! ROS_BRIDGE silent >%lld ms in ACTIVE -> FAULT",
-                static_cast<long long>(kAutonomyTimeoutMs));
+    const AutonomyLinkMonitor::TimeoutEvent autonomy_ev =
+        autonomy_monitor_.tick(global_state, now);
+    if (autonomy_ev.timed_out) {
+        LOG_ERR("!!! AUTONOMY WATCHDOG CRITICAL FAULT !!! ROS_BRIDGE silent >%lld ms "
+                "in AUTONOMOUS/%s -> FAULT",
+                static_cast<long long>(autonomy_ev.applied_timeout_ms),
+                deos_state_name(autonomy_ev.state));
         deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
     }
 

@@ -15,13 +15,14 @@
  */
 class TransportManager {
 public:
-    using AutonomyRxCallback = void (*)(const deos_message_t &msg, int64_t now_ms, void *ctx);
+    using AutonomyLivenessCallback = void (*)(int64_t now_ms, void *ctx);
 
     TransportManager();
     TransportManager(const TransportManager&) = delete;
     TransportManager& operator=(const TransportManager&) = delete;
 
-    int init_all(AutonomyRxCallback autonomy_rx_cb = nullptr, void *autonomy_rx_ctx = nullptr);
+    int init_all(AutonomyLivenessCallback autonomy_liveness_cb = nullptr,
+                 void *autonomy_liveness_ctx = nullptr);
     void start_all();
 
     static deos_transport_t routing_policy(deos_node_id_t destination);
@@ -45,7 +46,7 @@ private:
     EthUdpTransport eth_textual_;
     EthUdpTransport eth_ros_bridge_;
     UartLora uart_lora_;
-    AutonomyRxCallback autonomy_rx_cb_ = nullptr;
-    void *autonomy_rx_ctx_ = nullptr;
+    AutonomyLivenessCallback autonomy_liveness_cb_ = nullptr;
+    void *autonomy_liveness_ctx_ = nullptr;
     ManagedTransport app_transports_[kAppTransportCount] = {};
 };

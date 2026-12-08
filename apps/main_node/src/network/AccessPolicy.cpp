@@ -8,6 +8,16 @@
 
 LOG_MODULE_DECLARE(main_node_app);
 
+const IVehicleModeProvider *AccessPolicy::s_mode_provider_ = nullptr;
+
+void AccessPolicy::set_mode_provider(const IVehicleModeProvider *provider) {
+    s_mode_provider_ = provider;
+}
+
+deos_mode_t AccessPolicy::current_mode() {
+    return s_mode_provider_ ? s_mode_provider_->get_mode() : AppConfig::kDefaultVehicleMode;
+}
+
 AccessPolicy::Role AccessPolicy::role_of(deos_node_id_t node_id) {
     switch (node_id) {
     case DEOS_NODE_GROUND_CONTROL:
@@ -140,12 +150,20 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
         return (role == Role::OPERATOR);
     }
 
-    /* Service-specific command and mutating-request ACL */
+    /* Service-specific command and mutating-request ACL (mode-aware) */
+    const bool autonomous_mode = (current_mode() == DEOS_MODE_AUTONOMOUS);
+
     switch (msg.service) {
     case DEOS_SERVICE_SYSTEM:
         if (msg.command == DEOS_CMD_SYSTEM_SET_STATE) {
-            /* Normal state changes: operator & autonomy only (fine-grained arming rules in MainApp) */
-            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+            /*
+             * Normal state changes:
+             *   - OPERATOR always allowed (fine-grained interlocks in MainApp).
+             *   - AUTONOMY (ROS_BRIDGE) allowed ONLY in DEOS_MODE_AUTONOMOUS
+             *     (and still restricted to READY <-> ACTIVE in MainApp).
+             */
+            return (role == Role::OPERATOR ||
+                    (role == Role::AUTONOMY && autonomous_mode));
         }
         if (msg.command == DEOS_CMD_SYSTEM_RESET_NODE ||
             msg.command == DEOS_CMD_SYSTEM_SET_MODE) {
@@ -171,14 +189,20 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
     case DEOS_SERVICE_STEERING:
     case DEOS_SERVICE_BRAKE:
         if (msg.message_class == DEOS_CLASS_COMMAND) {
-            /* Only operator or autonomy may command vehicle actuators (never another ECU) */
-            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+            /*
+             * Single driving authority determined strictly by ICD vehicle mode:
+             *   - DEOS_MODE_AUTONOMOUS: only AUTONOMY (ROS_BRIDGE) commands actuators.
+             *   - MANUAL / NORMAL / TEST / SERVICE: only OPERATOR commands actuators.
+             * Operator always retains emergency SET_STATE(SAFE/FAULT/STANDBY) & SET_MODE.
+             */
+            return autonomous_mode ? (role == Role::AUTONOMY) : (role == Role::OPERATOR);
         }
         return true;
 
     case DEOS_SERVICE_LIGHTING:
         if (msg.message_class == DEOS_CLASS_COMMAND) {
-            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+            return (role == Role::OPERATOR ||
+                    (role == Role::AUTONOMY && autonomous_mode));
         }
         return true;
 

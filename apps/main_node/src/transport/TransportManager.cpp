@@ -70,8 +70,17 @@ int TransportManager::uart_lora_tx_cb(const deos_message_t *msg) {
 
 void TransportManager::ros_bridge_rx_cb(const deos_message_t &msg, int64_t now_ms, void *ctx) {
     auto *self = static_cast<TransportManager *>(ctx);
-    if (self && self->autonomy_rx_cb_) {
-        self->autonomy_rx_cb_(msg, now_ms, self->autonomy_rx_ctx_);
+    if (!self || !self->autonomy_liveness_cb_) {
+        return;
+    }
+
+    /*
+     * Wire format was already validated by EthUdpTransport (deos_frame_decode).
+     * Verify Layer-1 anti-spoofing (source binding) without inspecting command
+     * or payload contents; any authentic ROS_BRIDGE frame refreshes liveness.
+     */
+    if (AccessPolicy::is_source_allowed_on_transport(msg.source, DEOS_TRANSPORT_ETH_ROS_BRIDGE)) {
+        self->autonomy_liveness_cb_(now_ms, self->autonomy_liveness_ctx_);
     }
 }
 
@@ -94,10 +103,11 @@ deos_transport_t TransportManager::routing_policy(deos_node_id_t destination) {
     return DEOS_TRANSPORT_UNKNOWN;
 }
 
-int TransportManager::init_all(AutonomyRxCallback autonomy_rx_cb, void *autonomy_rx_ctx) {
+int TransportManager::init_all(AutonomyLivenessCallback autonomy_liveness_cb,
+                               void *autonomy_liveness_ctx) {
     s_instance_ = this;
-    autonomy_rx_cb_ = autonomy_rx_cb;
-    autonomy_rx_ctx_ = autonomy_rx_ctx;
+    autonomy_liveness_cb_ = autonomy_liveness_cb;
+    autonomy_liveness_ctx_ = autonomy_liveness_ctx;
 
     deos_router_set_lookup_fn(routing_policy);
     deos_router_set_ingress_filter(AccessPolicy::check_ingress);

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "AutonomyLinkMonitor.hpp"
 #include "EcuSession.hpp"
+#include "../system/IVehicleModeProvider.hpp"
 
 #include <deos/deos.h>
 #include <zephyr/kernel.h>
@@ -29,10 +31,11 @@ public:
     NodeSupervisor& operator=(const NodeSupervisor&) = delete;
 
     /**
-     * @brief Initialize critical ECU sessions and register DEOS RX handlers.
+     * @brief Initialize critical ECU sessions, bind mode provider for autonomy
+     *        liveness supervision, and register DEOS RX handlers.
      * Must be called after deos_init() and before deos_start().
      */
-    void init();
+    void init(const IVehicleModeProvider &mode_provider);
 
     /**
      * @brief Send initial boot-time GET_STATE discovery probes while in INIT.
@@ -40,12 +43,10 @@ public:
     void begin_boot_discovery();
 
     /**
-     * @brief Notify supervisor of a decoded frame received on the ROS_BRIDGE channel.
-     * Only active driving commands (TRACTION/STEERING/BRAKE) or HEARTBEAT frames
-     * arm and refresh the ACTIVE-mode autonomy deadman watchdog; passive queries
-     * (PING/GET_STATE/etc.) do not keep the watchdog alive.
+     * @brief Record a verified (wire-valid, anti-spoofed) liveness timestamp
+     *        for DEOS_NODE_ROS_BRIDGE without inspecting message contents.
      */
-    void notify_autonomy_activity(const deos_message_t &msg, int64_t now_ms);
+    void record_autonomy_liveness(int64_t now_ms);
 
     /**
      * @brief Periodic supervisor tick (called from main loop).
@@ -53,9 +54,15 @@ public:
     void tick();
 
     /**
-     * @brief Arming gate predicate for STANDBY -> READY transitions.
+     * @brief Arming gate predicate for STANDBY -> READY transitions (CAN ECUs).
      */
     bool are_all_critical_nodes_ready() const;
+
+    /**
+     * @brief True when DEOS_NODE_ROS_BRIDGE has recent verified traffic or
+     *        heartbeat within the ready/arming liveness window.
+     */
+    bool is_autonomy_link_alive() const;
 
     /**
      * @brief True when any configured remote physical E-STOP owner ECU reports DEOS_STATE_SAFE.
@@ -83,15 +90,11 @@ private:
                                        deos_state_t global_state,
                                        const EcuSession::EventDecision &decision,
                                        deos_result_t sub_result = DEOS_RESULT_SUCCESS);
-    static bool is_autonomy_liveness_message(const deos_message_t &msg);
     static void send_get_state(deos_node_id_t node_id);
     static void send_heartbeat_subscribe(deos_node_id_t node_id, uint16_t interval_ms);
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
-    static constexpr int64_t kAutonomyTimeoutMs = AppConfig::kAutonomyTimeoutMs;
-
     mutable struct k_mutex lock_;
     EcuSession sessions_[kCriticalNodeCount];
-    bool autonomy_active_ = false;
-    int64_t last_autonomy_rx_ms_ = 0;
+    AutonomyLinkMonitor autonomy_monitor_;
 };

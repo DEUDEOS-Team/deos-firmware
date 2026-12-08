@@ -18,7 +18,9 @@ target_sources(app PRIVATE
     src/io/ImuSensor.cpp
     src/system/EstopCoordinator.cpp
     src/system/HardwareWatchdog.cpp
+    src/system/ModeManager.cpp
     src/network/AccessPolicy.cpp
+    src/network/AutonomyLinkMonitor.cpp
     src/network/EcuSession.cpp
     src/network/NodeSupervisor.cpp
     src/calibration/CalibrationManager.cpp

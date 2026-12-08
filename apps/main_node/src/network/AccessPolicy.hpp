@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../system/IVehicleModeProvider.hpp"
 #include <deos/deos.h>
 #include <stdint.h>
 
@@ -10,8 +11,9 @@
  * invoked via deos_router_set_ingress_filter() before local dispatch or
  * forwarding to other transports. Enforces two independent defense layers:
  *   1. Source-to-transport binding (anti-spoofing / Reverse Path Filtering)
- *   2. Role-based command authorization (RBAC / ACL with FAULT fail-safe &
- *      operator / configured physical E-STOP owner SAFE authorization)
+ *   2. Role- and mode-based command authorization (RBAC / ACL with FAULT
+ *      fail-safe, operator / configured physical E-STOP owner SAFE authority,
+ *      and ICD vehicle operating mode gating via IVehicleModeProvider)
  */
 class AccessPolicy {
 public:
@@ -21,6 +23,12 @@ public:
         AUTONOMY,    /* ROS_BRIDGE (Raspberry Pi) */
         VEHICLE_ECU, /* On-vehicle CAN-FD ECUs (TRACTION, STEERING, BRAKE, BMS_*) */
     };
+
+    /**
+     * @brief Bind the read-only vehicle operating mode provider (DIP).
+     * Must be set during boot before transports start routing traffic.
+     */
+    static void set_mode_provider(const IVehicleModeProvider *provider);
 
     /**
      * @brief Router ingress filter entry point (matches deos_router_filter_fn_t).
@@ -48,10 +56,13 @@ public:
     static bool is_message_authorized(const deos_message_t &msg);
 
 private:
+    static deos_mode_t current_mode();
     static bool is_emergency_fault_state_cmd(const deos_message_t &msg);
     static bool is_safe_state_cmd(const deos_message_t &msg);
     static bool is_parameter_write_cmd(uint8_t command);
     static bool is_calibration_write_cmd(uint8_t command);
     static const char *role_name(Role role);
+
+    static const IVehicleModeProvider *s_mode_provider_;
 };
 

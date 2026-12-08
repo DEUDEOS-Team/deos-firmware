@@ -211,18 +211,34 @@ inline constexpr bool kMainHasLocalEstop =
     is_estop_owner_node(DEOS_NODE_MAIN_STM32);
 
 /* ========================================================================= *
- *  Otonomi (ROS 2 Bridge) Canlilik Denetimi
+ *  Arac Calisma Modu & Otonomi (ROS 2 Bridge) Canlilik Denetimi
  * ========================================================================= */
 
 /**
- * @brief ACTIVE modda ROS_BRIDGE (Raspberry Pi) komut sessizligi zaman asimi
- * [ms].
+ * @brief Arac acilisinda varsayilan ICD calisma modu (guvenli varsayilan: MANUAL).
  *
- * Arac yalnizca DEOS_STATE_ACTIVE durumundayken devrededir. Raspberry Pi
- * uzerindeki ROS 2 surus dugumunden bu sure boyunca hicbir frame gelmezse
- * DEOS_FAULT_SEVERITY_CRITICAL ile sistem durdurulur.
+ * Operator SET_MODE ile AUTONOMOUS, MANUAL, NORMAL, SERVICE veya TEST modunu
+ * acikca secer; sistem paket icerigine bakarak mod tahmini yapmaz.
  */
-inline constexpr int64_t kAutonomyTimeoutMs = 500;
+inline constexpr deos_mode_t kDefaultVehicleMode = DEOS_MODE_MANUAL;
+
+/**
+ * @brief AUTONOMOUS modda ACTIVE durumundayken ROS_BRIDGE canlilik zaman asimi [ms].
+ *
+ * Arac AUTONOMOUS modda ve DEOS_STATE_ACTIVE durumundayken ROS_BRIDGE'den bu
+ * sure boyunca wire-gecerli, taklit edilmemis herhangi bir DEOS mesaji veya
+ * HEARTBEAT gelmezse DEOS_FAULT_AUTONOMY_TIMEOUT (CRITICAL) yukseltilir.
+ */
+inline constexpr int64_t kAutonomyActiveTimeoutMs = 500;
+
+/**
+ * @brief AUTONOMOUS modda READY hazirlik ve arming (STANDBY -> READY) kontrolu
+ * icin ROS_BRIDGE canlilik zaman asimi [ms].
+ *
+ * Nominal ICD HEARTBEAT periyodu (1000 ms) + ag jitter payi gozetilerek
+ * belirlenmistir.
+ */
+inline constexpr int64_t kAutonomyReadyTimeoutMs = 1500;
 
 /* ========================================================================= *
  *  Ethernet / UDP Haberlesme Uc Noktalari (Raspberry Pi)
