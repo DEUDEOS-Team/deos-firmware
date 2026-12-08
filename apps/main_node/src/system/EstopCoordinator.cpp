@@ -1,7 +1,6 @@
 #include "EstopCoordinator.hpp"
 #include "../network/NodeSupervisor.hpp"
 
-#include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
 #include <deos/deos_state.h>
 #include <zephyr/kernel.h>
@@ -82,7 +81,7 @@ bool EstopCoordinator::handle_boot_state() {
         last_local_triggered_ = local_switch_.is_triggered();
         if (last_local_triggered_) {
             LOG_ERR("!!! E-STOP ACTIVE AT BOOT -> SAFE !!!");
-            deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
+            (void)deos_state_trigger_estop();
             return true;
         }
     }
@@ -95,9 +94,9 @@ void EstopCoordinator::poll_local_edges() {
 
         if (estop_pressed && !last_local_triggered_) {
             LOG_ERR("!!! EMERGENCY STOP TRIGGERED !!!");
-            deos_fault_raise(DEOS_FAULT_ESTOP_TRIGGERED, DEOS_FAULT_SEVERITY_CRITICAL);
+            (void)deos_state_trigger_estop();
         } else if (!estop_pressed && last_local_triggered_) {
-            deos_fault_set_inactive(DEOS_FAULT_ESTOP_TRIGGERED);
+            (void)deos_state_release_estop();
             LOG_INF("E-STOP Released. Remaining in latched %s awaiting operator SET_STATE(STANDBY).",
                     deos_state_name(deos_state_get()));
         }
