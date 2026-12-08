@@ -20,15 +20,26 @@ int EstopCoordinator::init_hardware() {
 void EstopCoordinator::configure_policy(const NodeSupervisor &supervisor) {
     supervisor_ = &supervisor;
 
+    deos_node_id_t local_nodes[8];
+    const int local_count = deos_get_local_nodes(local_nodes, 8);
+
     for (size_t i = 0U; i < AppConfig::kEstopOwnerCount; i++) {
         const deos_node_id_t owner = AppConfig::kEstopOwnerNodes[i];
-        if (owner != DEOS_NODE_MAIN_STM32) {
-            const int rc = deos_state_allow_safe_source(owner);
+        if (owner == DEOS_NODE_MAIN_STM32) {
+            continue;
+        }
+        for (int n = 0; n < local_count; n++) {
+            if (local_nodes[n] == owner) {
+                continue;
+            }
+            const int rc = deos_state_allow_safe_source_for_node(local_nodes[n], owner);
             if (rc == 0) {
-                LOG_INF("Authorized remote physical E-STOP owner %s (0x%02X) for DEOS_STATE_SAFE",
-                        deos_node_name(owner), owner);
+                LOG_INF("Authorized remote E-STOP owner %s (0x%02X) for SAFE on local %s (0x%02X)",
+                        deos_node_name(owner), owner,
+                        deos_node_name(local_nodes[n]), local_nodes[n]);
             } else {
-                LOG_ERR("Failed to authorize remote E-STOP owner 0x%02X for SAFE: %d", owner, rc);
+                LOG_ERR("Failed to authorize remote E-STOP owner 0x%02X on 0x%02X: %d",
+                        owner, local_nodes[n], rc);
             }
         }
     }

@@ -170,11 +170,11 @@ int MainApp::init() {
     deos_state_allow_source(DEOS_NODE_TEXTUAL);
     deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
     deos_state_allow_source(DEOS_NODE_ROS_BRIDGE);
-    estop_coordinator_.configure_policy(node_supervisor_);
     deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
 
-    /* Hosted IMU and vehicle-wide calibration orchestrator */
+    /* Hosted IMU (registers DEOS_NODE_IMU before E-STOP policy binds all local nodes) */
     imu_sensor_.init();
+    estop_coordinator_.configure_policy(node_supervisor_);
     calibration_manager_.init(estop_coordinator_);
 
     /* Phase 1: Register routing policy + all transports (CAN initialized last to avoid boot race) */
