@@ -583,9 +583,7 @@ int main(void)
 
     /* 4. Register Message Handlers */
     /* System Handlers (GET_STATE / SET_STATE handled automatically by deos_state) */
-    deos_state_allow_source(DEOS_NODE_MAIN_STM32);
-    deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
-    deos_vehicle_register_safe_sources(DEOS_NODE_TRACTION);
+    deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_TRACTION);
     deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
 
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
