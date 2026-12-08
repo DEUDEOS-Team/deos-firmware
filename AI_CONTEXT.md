@@ -5,11 +5,11 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 66fcc89741288cadb11ed9b08672585a311cfd86
-  docs: acf2749d33dfb60a79a62a783120e8f9780ac535
-  deos_core: dbb2f1e44723aff4dd4dba6aa4d4f910edc0bd73
-  deos_protocol: 3993f196992b167ab69450052f89fc7d8fcf6e1d
-  deos_transport_can: 8199e1a7b2bcef8b584edcca7df0fe51bcc7f1da
+  firmware: 6db79b657d5a0e788e8793cdbbea5a648a996547
+  docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
+  deos_core: dd4666b4167a6d30a01050376a1ff38a4776bebc
+  deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
+  deos_transport_can: 9347dface06b3a19f42dd8b385a21a108ba9dab2
 confidence_rule: source-code-overrides-this-file
 ```
 
@@ -205,7 +205,7 @@ Broadcast intent:
 - Implementation: `lib/deos_transport_can/src/deos_can_transport.c` and `deos_can_codec.c`.
 - RX ISR only queues `struct can_frame`; RX worker decodes and feeds core.
 - TX API queues `deos_message_t` with `K_NO_WAIT` into dual queues: a dedicated 8-slot `DEOS_PRIO_EMERGENCY` priority queue (drained strictly first by `can_tx_thread`, evicting oldest emergency frame on saturation so latest `SAFE`/`FAULT` wins) and a 16-slot normal FIFO queue; TX worker performs `can_send` with bounded timeout (250 ms emergency, 100 ms normal).
-- Router installs promiscuous extended-ID filter. Endpoint installs filters for local node(s) and broadcasts; verify implementation when adding hosted nodes.
+- Router installs promiscuous extended-ID filter. Endpoint queries `deos_get_local_nodes()` and installs unicast extended-ID RX filters for the primary node plus all registered hosted local nodes, alongside `GLOBAL_BROADCAST` and `CAN_BROADCAST` (so `deos_register_local_node()` must be called before `deos_can_transport_init()`).
 - `deos_can_transport_init` registers the router callback and currently calls `deos_can_transport_start` itself. Some apps call `deos_can_transport_start` again; this is idempotent and returns success when already started.
 
 ### UART_LORA
