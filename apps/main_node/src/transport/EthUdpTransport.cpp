@@ -119,16 +119,21 @@ void EthUdpTransport::rx_thread() {
             continue;
         }
 
-        deos_feed_message(&decoded, cfg_.transport_id);
-
         const int64_t now = k_uptime_get();
         k_mutex_lock(&rx_ts_lock_, K_FOREVER);
         last_rx_ms_ = now;
         k_mutex_unlock(&rx_ts_lock_);
 
+        /*
+         * Record verified wire-valid liveness BEFORE dispatching into core so
+         * state transitions triggered by this frame (e.g. ROS_BRIDGE sending
+         * READY -> ACTIVE) immediately observe fresh link liveness.
+         */
         if (cfg_.on_valid_rx_cb) {
             cfg_.on_valid_rx_cb(decoded, now, cfg_.on_valid_rx_ctx);
         }
+
+        deos_feed_message(&decoded, cfg_.transport_id);
     }
 }
 

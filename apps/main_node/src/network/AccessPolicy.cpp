@@ -4,9 +4,27 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 LOG_MODULE_DECLARE(main_node_app);
+
+namespace {
+
+constexpr uint32_t kManualAutonomyCmdWarnRateMs = 1000U;
+atomic_t g_last_manual_autonomy_warn_ms = ATOMIC_INIT(0);
+
+bool should_log_manual_autonomy_warning(uint32_t now_ms) {
+    atomic_val_t prev = atomic_get(&g_last_manual_autonomy_warn_ms);
+    if (prev != 0 && (now_ms - static_cast<uint32_t>(prev)) < kManualAutonomyCmdWarnRateMs) {
+        return false;
+    }
+    const atomic_val_t next = (now_ms == 0U) ? 1 : static_cast<atomic_val_t>(now_ms);
+    return atomic_cas(&g_last_manual_autonomy_warn_ms, prev, next);
+}
+
+} // namespace
 
 const IVehicleModeProvider *AccessPolicy::s_mode_provider_ = nullptr;
 
@@ -150,20 +168,12 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
         return (role == Role::OPERATOR);
     }
 
-    /* Service-specific command and mutating-request ACL (mode-aware) */
-    const bool autonomous_mode = (current_mode() == DEOS_MODE_AUTONOMOUS);
-
+    /* Service-specific management ACL (commands are forwarded without mode/sender blocking) */
     switch (msg.service) {
     case DEOS_SERVICE_SYSTEM:
         if (msg.command == DEOS_CMD_SYSTEM_SET_STATE) {
-            /*
-             * Normal state changes:
-             *   - OPERATOR always allowed (fine-grained interlocks in MainApp).
-             *   - AUTONOMY (ROS_BRIDGE) allowed ONLY in DEOS_MODE_AUTONOMOUS
-             *     (and still restricted to READY <-> ACTIVE in MainApp).
-             */
-            return (role == Role::OPERATOR ||
-                    (role == Role::AUTONOMY && autonomous_mode));
+            /* Normal state changes: operator & autonomy only (fine-grained rules in MainApp) */
+            return (role == Role::OPERATOR || role == Role::AUTONOMY);
         }
         if (msg.command == DEOS_CMD_SYSTEM_RESET_NODE ||
             msg.command == DEOS_CMD_SYSTEM_SET_MODE) {
@@ -188,22 +198,8 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
     case DEOS_SERVICE_TRACTION:
     case DEOS_SERVICE_STEERING:
     case DEOS_SERVICE_BRAKE:
-        if (msg.message_class == DEOS_CLASS_COMMAND) {
-            /*
-             * Single driving authority determined strictly by ICD vehicle mode:
-             *   - DEOS_MODE_AUTONOMOUS: only AUTONOMY (ROS_BRIDGE) commands actuators.
-             *   - MANUAL / NORMAL / TEST / SERVICE: only OPERATOR commands actuators.
-             * Operator always retains emergency SET_STATE(SAFE/FAULT/STANDBY) & SET_MODE.
-             */
-            return autonomous_mode ? (role == Role::AUTONOMY) : (role == Role::OPERATOR);
-        }
-        return true;
-
     case DEOS_SERVICE_LIGHTING:
-        if (msg.message_class == DEOS_CLASS_COMMAND) {
-            return (role == Role::OPERATOR ||
-                    (role == Role::AUTONOMY && autonomous_mode));
-        }
+        /* Router does not block actuator/lighting commands */
         return true;
 
     default:
@@ -226,7 +222,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
         return -EPERM;
     }
 
-    /* Layer 2: Role-based command authorization */
+    /* Layer 2: Role-based management authorization */
     if (!is_message_authorized(*msg)) {
         const Role role = role_of(msg->source);
         LOG_WRN("[ACL] Unauthorized %s command: %s (0x%02X, role=%s) -> %s (0x%02X) | Srv=%s Cmd=%s(0x%02X)",
@@ -237,6 +233,21 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                 deos_command_name(msg->service, msg->command), msg->command);
         deos_fault_raise(DEOS_FAULT_ROUTER_ACCESS_DENIED, DEOS_FAULT_SEVERITY_WARNING);
         return -EACCES;
+    }
+
+    /* Non-blocking advisory warning: ROS_BRIDGE sending COMMANDs while vehicle is in MANUAL mode */
+    if (current_mode() == DEOS_MODE_MANUAL &&
+        msg->source == DEOS_NODE_ROS_BRIDGE &&
+        msg->message_class == DEOS_CLASS_COMMAND &&
+        !is_emergency_fault_state_cmd(*msg)) {
+        if (should_log_manual_autonomy_warning(k_uptime_get_32())) {
+            LOG_WRN("[MODE] ROS_BRIDGE sent COMMAND in MANUAL mode (forwarded): "
+                    "dst=%s (0x%02X) Srv=%s Cmd=%s(0x%02X)",
+                    deos_node_name(msg->destination), msg->destination,
+                    deos_service_name(msg->service),
+                    deos_command_name(msg->service, msg->command), msg->command);
+            deos_fault_raise(DEOS_FAULT_ROUTER_ACCESS_DENIED, DEOS_FAULT_SEVERITY_WARNING);
+        }
     }
 
     return 0;

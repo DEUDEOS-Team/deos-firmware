@@ -14,7 +14,7 @@ void AutonomyLinkMonitor::record_liveness(int64_t now_ms) {
     k_mutex_lock(&lock_, K_FOREVER);
     has_received_ = true;
     last_rx_ms_ = now_ms;
-    fault_fired_for_session_ = false;
+    critical_fault_fired_ = false;
     k_mutex_unlock(&lock_);
 }
 
@@ -25,54 +25,91 @@ bool AutonomyLinkMonitor::is_link_alive(int64_t now_ms, int64_t timeout_ms) cons
     return alive;
 }
 
-AutonomyLinkMonitor::TimeoutEvent AutonomyLinkMonitor::tick(deos_state_t global_state,
-                                                            int64_t now_ms) {
-    TimeoutEvent event{};
+AutonomyLinkMonitor::TickEvent AutonomyLinkMonitor::tick(deos_state_t global_state,
+                                                         int64_t now_ms) {
+    TickEvent event{};
 
     k_mutex_lock(&lock_, K_FOREVER);
 
-    const bool autonomous = (mode_provider_ != nullptr) && mode_provider_->is_autonomous_mode();
-    const bool armed_or_active =
-        (global_state == DEOS_STATE_READY || global_state == DEOS_STATE_ACTIVE);
+    const deos_mode_t mode =
+        mode_provider_ ? mode_provider_->get_mode() : AppConfig::kDefaultVehicleMode;
+    const bool alive_ready_window =
+        has_received_ && ((now_ms - last_rx_ms_) <= AppConfig::kAutonomyReadyTimeoutMs);
 
-    if (!autonomous || !armed_or_active) {
+    /* Case 1: AUTONOMOUS + ACTIVE -> strict 500 ms CRITICAL watchdog */
+    if (mode == DEOS_MODE_AUTONOMOUS && global_state == DEOS_STATE_ACTIVE) {
+        if (last_observed_state_ != DEOS_STATE_ACTIVE) {
+            active_entered_ms_ = now_ms;
+        }
         last_observed_state_ = global_state;
-        active_entered_ms_ = 0;
-        fault_fired_for_session_ = false;
+
+        if (!critical_fault_fired_) {
+            const int64_t timeout_ms = AppConfig::kAutonomyActiveTimeoutMs;
+            const bool ready_stale = !alive_ready_window;
+            const bool active_stale =
+                !has_received_ ||
+                (((now_ms - last_rx_ms_) > timeout_ms) &&
+                 ((now_ms - active_entered_ms_) > timeout_ms));
+
+            if (ready_stale || active_stale) {
+                critical_fault_fired_ = true;
+                manual_error_active_ = false;
+                event.action = TickAction::RAISE_CRITICAL_TIMEOUT;
+                event.applied_timeout_ms = timeout_ms;
+                event.state = global_state;
+                k_mutex_unlock(&lock_);
+                return event;
+            }
+        }
+
+        if (manual_error_active_ && alive_ready_window) {
+            manual_error_active_ = false;
+            event.action = TickAction::CLEAR_MANUAL_ERROR;
+            event.applied_timeout_ms = AppConfig::kAutonomyReadyTimeoutMs;
+            event.state = global_state;
+        }
+
         k_mutex_unlock(&lock_);
         return event;
     }
 
-    if (global_state == DEOS_STATE_ACTIVE && last_observed_state_ != DEOS_STATE_ACTIVE) {
-        active_entered_ms_ = now_ms;
-    }
+    /* Outside AUTONOMOUS + ACTIVE: reset ACTIVE watchdog epoch */
     last_observed_state_ = global_state;
+    active_entered_ms_ = 0;
+    critical_fault_fired_ = false;
 
-    if (fault_fired_for_session_) {
+    const bool emergency_or_boot = (global_state == DEOS_STATE_INIT ||
+                                    global_state == DEOS_STATE_SAFE ||
+                                    global_state == DEOS_STATE_FAULT);
+    if (emergency_or_boot) {
         k_mutex_unlock(&lock_);
         return event;
     }
 
-    const int64_t timeout_ms = (global_state == DEOS_STATE_ACTIVE)
-                                   ? AppConfig::kAutonomyActiveTimeoutMs
-                                   : AppConfig::kAutonomyReadyTimeoutMs;
+    /* Case 2: MANUAL mode -> non-critical ERROR when RPi link is absent */
+    if (mode == DEOS_MODE_MANUAL) {
+        const bool boot_grace_elapsed = (now_ms >= AppConfig::kAutonomyReadyTimeoutMs);
+        if (!alive_ready_window && boot_grace_elapsed && !manual_error_active_) {
+            manual_error_active_ = true;
+            event.action = TickAction::RAISE_MANUAL_ERROR;
+            event.applied_timeout_ms = AppConfig::kAutonomyReadyTimeoutMs;
+            event.state = global_state;
+        } else if (alive_ready_window && manual_error_active_) {
+            manual_error_active_ = false;
+            event.action = TickAction::CLEAR_MANUAL_ERROR;
+            event.applied_timeout_ms = AppConfig::kAutonomyReadyTimeoutMs;
+            event.state = global_state;
+        }
 
-    bool expired = false;
-    if (!has_received_) {
-        expired = true;
-    } else if (global_state == DEOS_STATE_ACTIVE) {
-        const bool ready_stale = (now_ms - last_rx_ms_) > AppConfig::kAutonomyReadyTimeoutMs;
-        const bool active_stale = ((now_ms - last_rx_ms_) > timeout_ms) &&
-                                  ((now_ms - active_entered_ms_) > timeout_ms);
-        expired = ready_stale || active_stale;
-    } else {
-        expired = (now_ms - last_rx_ms_) > timeout_ms;
+        k_mutex_unlock(&lock_);
+        return event;
     }
 
-    if (expired) {
-        fault_fired_for_session_ = true;
-        event.timed_out = true;
-        event.applied_timeout_ms = timeout_ms;
+    /* Case 3: Other passive modes/states (e.g. AUTONOMOUS STANDBY/READY, TEST, SERVICE, NORMAL) */
+    if (manual_error_active_ && alive_ready_window) {
+        manual_error_active_ = false;
+        event.action = TickAction::CLEAR_MANUAL_ERROR;
+        event.applied_timeout_ms = AppConfig::kAutonomyReadyTimeoutMs;
         event.state = global_state;
     }
 

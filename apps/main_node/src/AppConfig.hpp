@@ -232,8 +232,8 @@ inline constexpr deos_mode_t kDefaultVehicleMode = DEOS_MODE_MANUAL;
 inline constexpr int64_t kAutonomyActiveTimeoutMs = 500;
 
 /**
- * @brief AUTONOMOUS modda READY hazirlik ve arming (STANDBY -> READY) kontrolu
- * icin ROS_BRIDGE canlilik zaman asimi [ms].
+ * @brief AUTONOMOUS modda READY -> ACTIVE giris kapisi ve MANUAL modda
+ * RPi baglanti yoklugu (non-critical ERROR) icin canlilik zaman asimi [ms].
  *
  * Nominal ICD HEARTBEAT periyodu (1000 ms) + ag jitter payi gozetilerek
  * belirlenmistir.

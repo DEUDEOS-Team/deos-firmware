@@ -340,14 +340,35 @@ void NodeSupervisor::tick() {
     }
     k_mutex_unlock(&lock_);
 
-    const AutonomyLinkMonitor::TimeoutEvent autonomy_ev =
+    const AutonomyLinkMonitor::TickEvent autonomy_ev =
         autonomy_monitor_.tick(global_state, now);
-    if (autonomy_ev.timed_out) {
+    switch (autonomy_ev.action) {
+    case AutonomyLinkMonitor::TickAction::RAISE_CRITICAL_TIMEOUT:
         LOG_ERR("!!! AUTONOMY WATCHDOG CRITICAL FAULT !!! ROS_BRIDGE silent >%lld ms "
                 "in AUTONOMOUS/%s -> FAULT",
                 static_cast<long long>(autonomy_ev.applied_timeout_ms),
                 deos_state_name(autonomy_ev.state));
         deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+        break;
+
+    case AutonomyLinkMonitor::TickAction::RAISE_MANUAL_ERROR:
+        /* Never overwrite an already-active CRITICAL fault slot */
+        if (!deos_fault_has_active_critical()) {
+            LOG_ERR("[AUTONOMY] ROS_BRIDGE link absent >%lld ms in MANUAL mode (non-critical ERROR)",
+                    static_cast<long long>(autonomy_ev.applied_timeout_ms));
+            deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_ERROR);
+        }
+        break;
+
+    case AutonomyLinkMonitor::TickAction::CLEAR_MANUAL_ERROR:
+        if (!deos_fault_has_active_critical()) {
+            (void)deos_fault_set_inactive(DEOS_FAULT_AUTONOMY_TIMEOUT);
+            LOG_INF("[AUTONOMY] ROS_BRIDGE link restored -> DEOS_FAULT_AUTONOMY_TIMEOUT INACTIVE");
+        }
+        break;
+
+    case AutonomyLinkMonitor::TickAction::NONE:
+        break;
     }
 
     for (size_t i = 0; i < action_count; i++) {

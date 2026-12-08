@@ -79,7 +79,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
         return -EACCES;
     }
 
-    /* Arming gate: operating mode, safety hardware (IWDG), ECUs, and RPi link (if AUTONOMOUS) */
+    /* Arming gate (STANDBY -> READY): vehicle hardware & critical CAN ECUs only */
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
         if (mode_manager_.get_mode() == DEOS_MODE_SERVICE) {
             LOG_WRN("STANDBY -> READY rejected in SERVICE mode (switch mode before arming)");
@@ -95,8 +95,12 @@ int MainApp::validate_state_transition(deos_state_t current_state,
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
             return -EACCES;
         }
+    }
+
+    /* Driving engagement gate (READY -> ACTIVE): require live ROS_BRIDGE in AUTONOMOUS mode */
+    if (current_state == DEOS_STATE_READY && requested_state == DEOS_STATE_ACTIVE) {
         if (mode_manager_.is_autonomous_mode() && !node_supervisor_.is_autonomy_link_alive()) {
-            LOG_WRN("STANDBY -> READY rejected in AUTONOMOUS mode: ROS_BRIDGE link not alive");
+            LOG_WRN("READY -> ACTIVE rejected in AUTONOMOUS mode: ROS_BRIDGE link not alive");
             return -EACCES;
         }
     }
