@@ -6,6 +6,7 @@
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <errno.h>
+#include <vehicle/safety_config.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(main_node_app, LOG_LEVEL_INF);
@@ -165,15 +166,12 @@ int MainApp::init() {
     node_supervisor_.init();
     lighting_controller_.register_handlers();
 
-    /* Centralized state machine authority */
-    deos_state_allow_source(DEOS_NODE_GROUND_CONTROL);
-    deos_state_allow_source(DEOS_NODE_TEXTUAL);
-    deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
-    deos_state_allow_source(DEOS_NODE_ROS_BRIDGE);
-    deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
-
-    /* Hosted IMU (registers DEOS_NODE_IMU before E-STOP policy binds all local nodes) */
+    /* Hosted IMU (registers DEOS_NODE_IMU before state & E-STOP policies bind all local nodes) */
     imu_sensor_.init();
+
+    /* Centralized state machine authority (SSOT from vehicle/safety_config.h for MAIN + IMU) */
+    deos_vehicle_configure_all_endpoint_state_sources();
+    deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
     estop_coordinator_.configure_policy(node_supervisor_);
     calibration_manager_.init(estop_coordinator_);
 
