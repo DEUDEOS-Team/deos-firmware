@@ -30,6 +30,7 @@ public:
 
     struct EventDecision {
         bool escalate_fault = false;
+        bool escalate_safe = false;
         bool send_subscribe = false;
         bool subscribe_accepted = false;
         bool subscribe_rejected = false;
@@ -54,9 +55,11 @@ public:
     static constexpr int64_t kRecoveryProbeIntervalMs = AppConfig::kEcuRecoveryProbeIntervalMs;
 
     EcuSession() = default;
-    explicit EcuSession(const AppConfig::EcuMonitoringProfile &profile);
+    explicit EcuSession(const AppConfig::EcuMonitoringProfile &profile,
+                        bool is_estop_owner = false);
 
-    void reset(const AppConfig::EcuMonitoringProfile &profile);
+    void reset(const AppConfig::EcuMonitoringProfile &profile,
+               bool is_estop_owner = false);
     void seed_boot_probe(int64_t now_ms, int64_t stagger_offset_ms);
 
     EventDecision on_get_state_response(deos_state_t reported_state,
@@ -74,6 +77,8 @@ public:
     TickAction tick(deos_state_t global_state, int64_t now_ms);
 
     bool is_ready_for_arming(int64_t now_ms) const;
+    bool is_estop_owner() const { return is_estop_owner_; }
+    bool is_reporting_safe() const { return reported_state_ == DEOS_STATE_SAFE; }
     Snapshot snapshot(int64_t now_ms) const;
     deos_node_id_t node_id() const { return profile_.node_id; }
     uint16_t heartbeat_interval_ms() const { return profile_.heartbeat_interval_ms; }
@@ -96,6 +101,7 @@ private:
         .watchdog_timeout_ms = 0,
         .recovery_window_ms = 0,
     };
+    bool is_estop_owner_ = false;
     LinkState link_ = LinkState::DISCOVERING;
     deos_state_t reported_state_ = DEOS_STATE_UNKNOWN;
     int64_t last_heartbeat_ms_ = 0;

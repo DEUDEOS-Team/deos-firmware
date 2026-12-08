@@ -58,6 +58,11 @@ public:
     bool are_all_critical_nodes_ready() const;
 
     /**
+     * @brief True when any configured remote physical E-STOP owner ECU reports DEOS_STATE_SAFE.
+     */
+    bool is_remote_estop_active() const;
+
+    /**
      * @brief Thread-safe status snapshot for a supervised critical ECU.
      */
     bool get_node_status(deos_node_id_t node_id, NodeStatus &out) const;

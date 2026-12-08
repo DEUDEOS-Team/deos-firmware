@@ -19,7 +19,8 @@ struct DeferredTickAction {
 
 NodeSupervisor::NodeSupervisor() {
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        sessions_[i].reset(AppConfig::kCriticalEcuProfiles[i]);
+        const auto &profile = AppConfig::kCriticalEcuProfiles[i];
+        sessions_[i].reset(profile, AppConfig::is_estop_owner_node(profile.node_id));
     }
 }
 
@@ -28,7 +29,8 @@ void NodeSupervisor::init() {
 
     k_mutex_lock(&lock_, K_FOREVER);
     for (size_t i = 0; i < kCriticalNodeCount; i++) {
-        sessions_[i].reset(AppConfig::kCriticalEcuProfiles[i]);
+        const auto &profile = AppConfig::kCriticalEcuProfiles[i];
+        sessions_[i].reset(profile, AppConfig::is_estop_owner_node(profile.node_id));
     }
     k_mutex_unlock(&lock_);
 
@@ -150,6 +152,13 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
         LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Critical ECU %s (0x%02X) reported FAULT -> FAULT",
                 deos_node_name(node_id), node_id);
         deos_state_set(DEOS_STATE_FAULT);
+        return;
+    }
+
+    if (decision.escalate_safe) {
+        LOG_ERR("!!! REMOTE E-STOP ESCALATION !!! E-STOP owner %s (0x%02X) reported SAFE -> SAFE",
+                deos_node_name(node_id), node_id);
+        deos_state_set(DEOS_STATE_SAFE);
         return;
     }
 
@@ -434,6 +443,19 @@ bool NodeSupervisor::are_all_critical_nodes_ready() const {
     }
 
     return all_ready;
+}
+
+bool NodeSupervisor::is_remote_estop_active() const {
+    bool active = false;
+    k_mutex_lock(&lock_, K_FOREVER);
+    for (size_t i = 0; i < kCriticalNodeCount; i++) {
+        if (sessions_[i].is_estop_owner() && sessions_[i].is_reporting_safe()) {
+            active = true;
+            break;
+        }
+    }
+    k_mutex_unlock(&lock_);
+    return active;
 }
 
 bool NodeSupervisor::get_node_status(deos_node_id_t node_id, NodeStatus &out) const {

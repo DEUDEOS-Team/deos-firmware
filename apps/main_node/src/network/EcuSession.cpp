@@ -2,12 +2,15 @@
 
 #include <deos/deos_state.h>
 
-EcuSession::EcuSession(const AppConfig::EcuMonitoringProfile &profile) {
-    reset(profile);
+EcuSession::EcuSession(const AppConfig::EcuMonitoringProfile &profile,
+                       bool is_estop_owner) {
+    reset(profile, is_estop_owner);
 }
 
-void EcuSession::reset(const AppConfig::EcuMonitoringProfile &profile) {
+void EcuSession::reset(const AppConfig::EcuMonitoringProfile &profile,
+                       bool is_estop_owner) {
     profile_ = profile;
+    is_estop_owner_ = is_estop_owner;
     link_ = LinkState::DISCOVERING;
     reported_state_ = DEOS_STATE_UNKNOWN;
     last_heartbeat_ms_ = 0;
@@ -96,6 +99,14 @@ EcuSession::EventDecision EcuSession::on_get_state_response(deos_state_t reporte
         return decision;
     }
 
+    /* Remote physical E-STOP owner reporting SAFE always escalates main to SAFE */
+    if (is_estop_owner_ && reported_state == DEOS_STATE_SAFE) {
+        if (global_state != DEOS_STATE_SAFE && global_state != DEOS_STATE_FAULT) {
+            decision.escalate_safe = true;
+        }
+        return decision;
+    }
+
     switch (link_) {
     case LinkState::DISCOVERING:
     case LinkState::SUBSCRIBING:
@@ -152,7 +163,13 @@ EcuSession::EventDecision EcuSession::on_subscribe_response(deos_result_t result
         if (reported_state_ != DEOS_STATE_INIT &&
             reported_state_ != DEOS_STATE_UNKNOWN &&
             reported_state_ != global_state) {
-            decision.enforce_state = next_state_step(reported_state_, global_state);
+            if (is_estop_owner_ && reported_state_ == DEOS_STATE_SAFE) {
+                if (global_state != DEOS_STATE_FAULT) {
+                    decision.escalate_safe = true;
+                }
+            } else {
+                decision.enforce_state = next_state_step(reported_state_, global_state);
+            }
         }
     } else {
         decision.subscribe_rejected = true;
@@ -171,9 +188,22 @@ EcuSession::EventDecision EcuSession::on_heartbeat(deos_state_t reported_state,
     decision.reported_state = reported_state;
     reported_state_ = reported_state;
 
-    /* Only FAULT triggers fail-safe escalation; SAFE is strictly operator/E-STOP only */
+    /* FAULT escalates globally from any ECU; SAFE escalates ONLY from a configured E-STOP owner */
     if (reported_state == DEOS_STATE_FAULT && global_state != DEOS_STATE_FAULT) {
         decision.escalate_fault = true;
+        return decision;
+    }
+
+    if (is_estop_owner_ && reported_state == DEOS_STATE_SAFE) {
+        if (link_ == LinkState::SUBSCRIBED) {
+            last_heartbeat_ms_ = now_ms;
+        } else if (link_ == LinkState::RECOVERING) {
+            transition_to_subscribed(now_ms);
+            decision.recovered = true;
+        }
+        if (global_state != DEOS_STATE_SAFE && global_state != DEOS_STATE_FAULT) {
+            decision.escalate_safe = true;
+        }
         return decision;
     }
 
