@@ -10,7 +10,8 @@
  * invoked via deos_router_set_ingress_filter() before local dispatch or
  * forwarding to other transports. Enforces two independent defense layers:
  *   1. Source-to-transport binding (anti-spoofing / Reverse Path Filtering)
- *   2. Role-based command authorization (RBAC / ACL with fail-safe SAFE/FAULT bypass)
+ *   2. Role-based command authorization (RBAC / ACL with FAULT fail-safe &
+ *      operator / configured physical E-STOP owner SAFE authorization)
  */
 class AccessPolicy {
 public:

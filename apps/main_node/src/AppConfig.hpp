@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deos/deos_icd.h>
+#include <deos/deos_state.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -184,6 +185,40 @@ inline constexpr size_t kCriticalEcuCount =
     sizeof(kCriticalEcuProfiles) / sizeof(kCriticalEcuProfiles[0]);
 
 /* ========================================================================= *
+ *  Fiziksel E-STOP Sahipligi (SAFE Durum Yetki Listesi)
+ *
+ *  Fiziksel acil durdurma (mantar) butonunu dogrudan GPIO uzerinden okuyan
+ *  dugumler burada tanimlanir. Operatör dugumleri (GROUND_CONTROL, TEXTUAL,
+ *  DIAG_TOOL) her zaman SAFE yetkisine sahiptir; bunlara ek olarak yalnizca
+ *  bu listedeki arac dugumleri DEOS_STATE_SAFE gecisi tetikleyebilir.
+ *
+ *  Ornek:
+ *    - Yalnizca Main uzerinde:       { DEOS_NODE_MAIN_STM32 }
+ *    - Traction'a tasindiginda:      { DEOS_NODE_TRACTION }
+ *    - Cift mantar buton (Main+Tr):  { DEOS_NODE_MAIN_STM32, DEOS_NODE_TRACTION }
+ * ========================================================================= */
+
+inline constexpr deos_node_id_t kEstopOwnerNodes[] = {
+    DEOS_NODE_MAIN_STM32,
+};
+
+inline constexpr size_t kEstopOwnerCount =
+    sizeof(kEstopOwnerNodes) / sizeof(kEstopOwnerNodes[0]);
+
+constexpr bool is_estop_owner_node(deos_node_id_t node_id) {
+  for (size_t i = 0U; i < kEstopOwnerCount; i++) {
+    if (kEstopOwnerNodes[i] == node_id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @brief MAIN_STM32 uzerinde yerel fiziksel E-STOP butonu aktif mi? */
+inline constexpr bool kMainHasLocalEstop =
+    is_estop_owner_node(DEOS_NODE_MAIN_STM32);
+
+/* ========================================================================= *
  *  Otonomi (ROS 2 Bridge) Canlilik Denetimi
  * ========================================================================= */
 
@@ -250,8 +285,46 @@ constexpr bool validate_ecu_profiles() {
   return true;
 }
 
+constexpr bool is_critical_ecu_node(deos_node_id_t node_id) {
+  for (size_t i = 0U; i < kCriticalEcuCount; i++) {
+    if (kCriticalEcuProfiles[i].node_id == node_id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+constexpr bool validate_estop_owners() {
+  if (kEstopOwnerCount == 0U) {
+    return false;
+  }
+  size_t remote_count = 0U;
+  for (size_t i = 0U; i < kEstopOwnerCount; i++) {
+    const deos_node_id_t id = kEstopOwnerNodes[i];
+    if (id == DEOS_NODE_INVALID || id == DEOS_NODE_CAN_BROADCAST ||
+        id == DEOS_NODE_GLOBAL_BROADCAST) {
+      return false;
+    }
+    for (size_t j = i + 1U; j < kEstopOwnerCount; j++) {
+      if (kEstopOwnerNodes[j] == id) {
+        return false;
+      }
+    }
+    if (id != DEOS_NODE_MAIN_STM32) {
+      /* Remote E-STOP owner must be supervised as a critical ECU so arming is blocked if offline */
+      if (!is_critical_ecu_node(id)) {
+        return false;
+      }
+      remote_count++;
+    }
+  }
+  return remote_count <= DEOS_STATE_MAX_SAFE_SOURCES;
+}
+
 static_assert(kCriticalEcuCount > 0U,
               "At least one critical ECU profile must be configured");
+static_assert(validate_estop_owners(),
+              "E-STOP owners must be unique valid nodes and every remote E-STOP owner must be in kCriticalEcuProfiles");
 static_assert(kHardwareWatchdogTimeoutMs > (kMainLoopPeriodMs * 10U),
               "IWDG timeout must provide ample margin over main loop period");
 static_assert(validate_ecu_profiles(),

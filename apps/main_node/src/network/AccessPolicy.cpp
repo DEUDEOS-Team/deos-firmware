@@ -1,4 +1,5 @@
 #include "AccessPolicy.hpp"
+#include "../AppConfig.hpp"
 
 #include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
@@ -119,9 +120,12 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
         return true;
     }
 
-    /* SAFE state is strictly operator-only (autonomy and ECUs may only raise FAULT) */
+    /*
+     * SAFE state: strictly OPERATOR or a configured physical E-STOP owner node.
+     * Autonomy (ROS_BRIDGE) and non-E-STOP ECUs may only escalate to FAULT.
+     */
     if (is_safe_state_cmd(msg)) {
-        return (role == Role::OPERATOR);
+        return (role == Role::OPERATOR || AppConfig::is_estop_owner_node(msg.source));
     }
 
     /* Passive telemetry, responses, events, and network health frames are allowed for all valid roles */
