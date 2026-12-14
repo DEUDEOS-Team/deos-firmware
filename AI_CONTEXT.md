@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6f1d9997bc3b059559bacd7c4b6a5113d1ebbe0e
+  firmware: 75f6e0747986acaeb9c20a946794f2a2237acd66
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -295,11 +295,12 @@ router: false
 transport: CAN_FD
 board_overlays: [nucleo_h563zi]
 sensors: TIM1 QDEC (PE9/PE11, ZYT52 encoder) + Hall zero GPIO (PE14)
-calibration: DEOS_CAL_ROUTINE_STEERING_ZERO_CENTER (NVS via deos_storage)
-handlers: [STEERING_SET_TARGET_ANGLE, STEERING_SET_MODE, STEERING_GET_STATUS]
+actuator: src/steering_actuator.c (closed-loop PID / PWM / ADC telemetry placeholder template)
+calibration: DEOS_CAL_ROUTINE_STEERING_ZERO_CENTER (RAM-only incremental homing; mechanical constants in NVS via GCS)
+handlers: [STEERING_SET_TARGET_ANGLE, STEERING_SET_MODE, STEERING_GET_STATUS, GET_PARAMETER, SET_PARAMETER, SAVE_PARAMETERS, RESTORE_DEFAULTS]
 ```
 
-Polls ZYT52 quadrature encoder (`src/steering_sensor.c`) and Hall center-zero sensor every 10 ms. Computes road-tyre angle via a user-configurable zero-offset linear weight (`tyre_deg = w * steering_wheel_deg`, persisted in NVS and settable at runtime via Zephyr Shell `steering weight set <w>` / `get` / `reset` or `CAL_START.arg0`). On each rising Hall pass (`hall == 1`), recalibrates the encoder zero offset if the tyre angle is within ±10.00 deg (`STEERING_ZERO_TOLERANCE_CDEG = 1000`); otherwise ignores the off-center shaft pass.
+Polls mutex-protected ZYT52 quadrature encoder (`src/steering_sensor.c`) and Hall center-zero sensor every 10 ms, and drives `steering_actuator_control_tick()` (`src/steering_actuator.c`) with 500 ms `ACTIVE` command-timeout watchdog and immediate output cutoff on `INIT`/`STANDBY`/`CALIBRATING`/`SAFE`/`FAULT`. Uses `deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING)` from `vehicle/safety_config.h` and raises `ERROR` faults + blocks leaving `INIT` if QDEC or Hall GPIO fails readiness. Mechanical constants (`encoder_cpr`, `gearbox_ratio`, `ratio_weight`) have no hardcoded defaults (start `0`/`NaN` with `INVALID_CONFIGURATION` fault, blocking `READY`/`ACTIVE`), are configured exclusively via Ground Control `SET_PARAMETER`/`SAVE_PARAMETERS` (validated against Devicetree `st,counts-per-revolution` SSOT), and persisted to NVS; incremental `zero_offset_counts` is strictly session-local in RAM (never saved to Flash). On each rising Hall pass (`hall == 1`) when configured, recalibrates the RAM zero reference if tyre angle is within ±10.00 deg (`STEERING_ZERO_TOLERANCE_CDEG = 1000`).
 
 ### incomplete_or_test_apps
 

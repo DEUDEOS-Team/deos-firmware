@@ -11,6 +11,7 @@ project(deos_steering)
 target_sources(app PRIVATE
     src/main.c
     src/steering_sensor.c
+    src/steering_actuator.c
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c
     ../../lib/deos_core/src/deos_dispatch.c
@@ -28,6 +29,7 @@ target_sources(app PRIVATE
     ../../lib/deos_transport_can/src/deos_can_codec.c
 )
 
+zephyr_include_directories(../common/include)
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)
 zephyr_include_directories(../../lib/deos_transport_can/include)
