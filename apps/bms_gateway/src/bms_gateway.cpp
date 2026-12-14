@@ -11,6 +11,7 @@
 #include "daly_parser.h"
 #include <deos/deos.h>
 #include <deos/deos_fault.h>
+#include <deos/deos_state.h>
 
 LOG_MODULE_REGISTER(bms_gateway, LOG_LEVEL_INF);
 
@@ -99,6 +100,19 @@ public:
       deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, fault_id);
       comm_fault_raised = false;
       LOG_INF("BMS Board %d Comm Restored. Clearing Fault 0x%04X", daly_board_number, fault_id);
+    }
+  }
+  /* Daly'den herhangi bir veri geldiginde cagrilir.
+   * Ilk veri geldiginde bu BMS "hazirim" (STANDBY) der. */
+  void markRx() {
+    is_online = true;
+    last_rx_timestamp = k_uptime_get();
+
+    if (deos_state_get_for_node(deos_node_id) == DEOS_STATE_INIT) {
+      if (deos_state_set_for_node(deos_node_id, DEOS_STATE_STANDBY) == 0) {
+        deos_send_heartbeat_from_node(deos_node_id, DEOS_STATE_STANDBY);
+        LOG_INF("BMS 0x%02X hazir (STANDBY)", (unsigned int)deos_node_id);
+      }
     }
   }
 
@@ -352,8 +366,7 @@ void BmsDevice::updatePackStatus(const DalyPackInfo &info) {
   status.pack_info.pack_current = static_cast<int16_t>(cur);
   status.pack_info.state_of_charge = info.soc_dPct * 10;
 
-  is_online = true;
-  last_rx_timestamp = k_uptime_get();
+  markRx();
 
   if (pending_get_status_requester != DEOS_NODE_INVALID &&
       BmsGateway::getInstance()) {
@@ -387,8 +400,7 @@ void BmsDevice::updateCellStatus(const DalyCellInfo &info) {
     status.pack_info.maximum_cell_voltage = max_v;
   }
 
-  is_online = true;
-  last_rx_timestamp = k_uptime_get();
+  markRx();
 
   if (info.frame_index == (status.pack_info.cell_count + 2) / 3 &&
       pending_get_cells_requester != DEOS_NODE_INVALID &&
@@ -401,8 +413,7 @@ void BmsDevice::updateCellStatus(const DalyCellInfo &info) {
 
 void BmsDevice::updateBalancingState(const DalyBalancingState &info) {
   status.balancing_mode = info.state;
-  is_online = true;
-  last_rx_timestamp = k_uptime_get();
+  markRx();
 
   // Balancing cells mask usually comes shortly after. We might send response on
   // cells update.
@@ -410,8 +421,7 @@ void BmsDevice::updateBalancingState(const DalyBalancingState &info) {
 
 void BmsDevice::updateBalancingCells(const DalyBalancingCells &info) {
   status.balancing_mask = info.cell_mask;
-  is_online = true;
-  last_rx_timestamp = k_uptime_get();
+  markRx();
 
   if (pending_get_balancing_requester != DEOS_NODE_INVALID &&
       BmsGateway::getInstance()) {
@@ -422,8 +432,7 @@ void BmsDevice::updateBalancingCells(const DalyBalancingCells &info) {
 }
 
 void BmsDevice::updateAlarms(const DalyAlarmInfo &info) {
-  is_online = true;
-  last_rx_timestamp = k_uptime_get();
+  markRx();
   
   auto handle_fault = [&](bool active, uint16_t fault_id, deos_fault_severity_t severity) {
       if (active) {
