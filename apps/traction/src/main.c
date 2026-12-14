@@ -19,6 +19,7 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
+#include <vehicle/safety_config.h>
 #include <stdlib.h>
 #include <errno.h>
 
@@ -582,8 +583,7 @@ int main(void)
 
     /* 4. Register Message Handlers */
     /* System Handlers (GET_STATE / SET_STATE handled automatically by deos_state) */
-    deos_state_allow_source(DEOS_NODE_MAIN_STM32);
-    deos_state_allow_source(DEOS_NODE_DIAG_TOOL);
+    deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_TRACTION);
     deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
 
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
@@ -622,8 +622,9 @@ int main(void)
 
     LOG_INF("DEOS Traction node is fully RUNNING on CAN-FD bus.");
 
-    /* Transition INIT -> STANDBY once boot & NVS loading complete */
+    /* Transition INIT -> STANDBY once boot & NVS loading complete, then announce STANDBY on CAN */
     deos_state_set(DEOS_STATE_STANDBY);
+    deos_send_heartbeat(DEOS_STATE_STANDBY);
 
     /* 6. Main Loop (Runs at 20 ms for smooth LED state transitions) */
     uint32_t ms_counter = 0;

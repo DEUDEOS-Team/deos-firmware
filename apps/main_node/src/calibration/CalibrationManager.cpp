@@ -1,8 +1,10 @@
 #include "CalibrationManager.hpp"
-#include "../MainApp.hpp"
+#include "../system/IEstopStatus.hpp"
+
+#include <deos/deos_state.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <string.h>
 
 LOG_MODULE_REGISTER(cal_manager, LOG_LEVEL_INF);
 
@@ -24,24 +26,23 @@ static const struct {
 static constexpr uint8_t kAutoSeqCount =
     static_cast<uint8_t>(sizeof(kAutoSequence) / sizeof(kAutoSequence[0]));
 
-extern "C" {
-static int cal_response_rx_cb(const deos_message_t *msg, void *user_data) {
+int CalibrationManager::cal_response_rx_cb(const deos_message_t *msg, void *user_data) {
     auto *mgr = static_cast<CalibrationManager *>(user_data);
     if (mgr) {
         mgr->on_cal_response(msg);
     }
     return 0;
 }
-}
 
-void CalibrationManager::init(MainApp &app) {
-    app_ = &app;
+void CalibrationManager::init(const IEstopStatus &estop) {
+    estop_ = &estop;
+    k_mutex_init(&lock_);
 
     /* Listen for calibration responses from external CAN nodes */
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_CALIBRATION,
-                          DEOS_CMD_CAL_START, cal_response_rx_cb, this);
+                          DEOS_CMD_CAL_START, CalibrationManager::cal_response_rx_cb, this);
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_CALIBRATION,
-                          DEOS_CMD_CAL_GET_STATUS, cal_response_rx_cb, this);
+                          DEOS_CMD_CAL_GET_STATUS, CalibrationManager::cal_response_rx_cb, this);
 
     deos_cal_routine_ops_t ops = {};
     ops.routine_id        = DEOS_CAL_ROUTINE_ALL_AUTO;
@@ -60,26 +61,31 @@ void CalibrationManager::init(MainApp &app) {
 }
 
 void CalibrationManager::on_cal_response(const deos_message_t *msg) {
-    if (!msg || phase_ == Phase::IDLE || current_idx_ >= kAutoSeqCount) {
-        return;
-    }
-    if (msg->source != kAutoSequence[current_idx_].node || msg->payload_len < 1) {
+    if (!msg || msg->payload_len < 1U) {
         return;
     }
 
-    uint8_t result_code = msg->payload[0];
+    k_mutex_lock(&lock_, K_FOREVER);
+    if (phase_ == Phase::IDLE || current_idx_ >= kAutoSeqCount ||
+        msg->source != kAutoSequence[current_idx_].node) {
+        k_mutex_unlock(&lock_);
+        return;
+    }
+
+    const uint8_t result_code = msg->payload[0];
     if (msg->command == DEOS_CMD_CAL_START) {
         remote_start_result_ = result_code;
         remote_start_ack_ = true;
     } else if (msg->command == DEOS_CMD_CAL_GET_STATUS &&
                result_code == DEOS_RESULT_SUCCESS &&
-               msg->payload_len >= (1 + sizeof(struct deos_calibration_status_payload))) {
+               msg->payload_len >= (1U + sizeof(struct deos_calibration_status_payload))) {
         const auto *st = reinterpret_cast<const struct deos_calibration_status_payload *>(
             &msg->payload[1]);
         remote_cal_state_ = st->cal_state;
         remote_fault_id_  = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st->last_fault_id));
         remote_status_valid_ = true;
     }
+    k_mutex_unlock(&lock_);
 }
 
 int CalibrationManager::start_cb(const struct deos_calibration_start_payload *req,
@@ -98,29 +104,36 @@ void CalibrationManager::abort_cb(void *ctx) {
 
 int CalibrationManager::handle_start(const struct deos_calibration_start_payload *req,
                                      uint16_t *out_fault_id) {
-    if (!app_) {
+    if (!estop_) {
         *out_fault_id = DEOS_FAULT_INTERNAL_SOFTWARE_ERROR;
         return DEOS_CAL_STEP_FAILED;
     }
 
-    deos_state_t st = app_->get_state();
-    if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) ||
-        app_->safety_manager.is_estop_triggered()) {
+    const deos_state_t st = deos_state_get();
+    const bool estop = estop_->is_estop_active();
+    if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) || estop) {
         LOG_WRN("ALL_AUTO rejected: state=%u, estop=%d",
-                static_cast<unsigned>(st), app_->safety_manager.is_estop_triggered());
+                static_cast<unsigned>(st), estop ? 1 : 0);
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
     /* Enforce global CALIBRATING state across the entire vehicle */
     if (st != DEOS_STATE_CALIBRATING) {
-        app_->set_state(DEOS_STATE_CALIBRATING);
+        if (deos_state_set(DEOS_STATE_CALIBRATING) != 0) {
+            *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+            return DEOS_CAL_STEP_FAILED;
+        }
     }
 
-    flags_       = req->flags | DEOS_CAL_FLAG_AUTO_SAVE;
-    current_idx_ = 0;
-    phase_       = Phase::SEND_START;
-    last_poll_ms_ = 0;
+    k_mutex_lock(&lock_, K_FOREVER);
+    flags_               = req->flags | DEOS_CAL_FLAG_AUTO_SAVE;
+    current_idx_         = 0;
+    phase_               = Phase::SEND_START;
+    last_poll_ms_        = 0;
+    remote_start_ack_    = false;
+    remote_status_valid_ = false;
+    k_mutex_unlock(&lock_);
 
     LOG_INF("ALL_AUTO calibration sequence started (%u steps)", kAutoSeqCount);
     return DEOS_CAL_STEP_RUNNING;
@@ -128,40 +141,62 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
 
 int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
                                     uint16_t *out_fault_id) {
-    if (!app_ || app_->safety_manager.is_estop_triggered() ||
-        app_->get_state() != DEOS_STATE_CALIBRATING) {
+    if (!estop_ || estop_->is_estop_active() ||
+        deos_state_get() != DEOS_STATE_CALIBRATING) {
         handle_abort();
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
-    if (current_idx_ >= kAutoSeqCount) {
+    k_mutex_lock(&lock_, K_FOREVER);
+    const uint8_t idx = current_idx_;
+    const Phase cur_phase = phase_;
+    const uint8_t cur_flags = flags_;
+    const int64_t deadline = step_deadline_ms_;
+    const int64_t last_poll = last_poll_ms_;
+    const bool start_ack = remote_start_ack_;
+    const uint8_t start_res = remote_start_result_;
+    const bool status_valid = remote_status_valid_;
+    const uint8_t rem_state = remote_cal_state_;
+    const uint16_t rem_fault = remote_fault_id_;
+    if (status_valid) {
+        remote_status_valid_ = false;
+    }
+    k_mutex_unlock(&lock_);
+
+    if (idx >= kAutoSeqCount) {
+        k_mutex_lock(&lock_, K_FOREVER);
         phase_ = Phase::IDLE;
+        k_mutex_unlock(&lock_);
+
         *progress_pct = 100;
         *step_id = kAutoSeqCount;
-        app_->set_state(DEOS_STATE_STANDBY);
+        deos_state_set(DEOS_STATE_STANDBY);
         LOG_INF("ALL_AUTO calibration sequence completed -> STANDBY");
         return DEOS_CAL_STEP_DONE;
     }
 
-    const auto &entry = kAutoSequence[current_idx_];
+    const auto &entry = kAutoSequence[idx];
     const bool is_local_imu = (entry.node == DEOS_NODE_IMU);
     const int64_t now_ms = k_uptime_get();
 
-    *step_id = current_idx_;
-    *progress_pct = static_cast<uint8_t>((current_idx_ * 100U) / kAutoSeqCount);
+    *step_id = idx;
+    *progress_pct = static_cast<uint8_t>((idx * 100U) / kAutoSeqCount);
 
-    if (phase_ == Phase::SEND_START) {
+    if (cur_phase == Phase::SEND_START) {
         struct deos_calibration_start_payload start_pl = {};
         start_pl.routine_id = entry.routine_id;
-        start_pl.flags      = flags_;
+        start_pl.flags      = cur_flags;
         deos_put_u16_le(reinterpret_cast<uint8_t *>(&start_pl.timeout_s), entry.timeout_s);
         deos_put_i32_le(reinterpret_cast<uint8_t *>(&start_pl.arg0), 0);
 
+        k_mutex_lock(&lock_, K_FOREVER);
         remote_start_ack_    = false;
         remote_status_valid_ = false;
         step_deadline_ms_    = now_ms + (static_cast<int64_t>(entry.timeout_s) * 1000LL);
         last_poll_ms_        = now_ms;
+        phase_ = is_local_imu ? Phase::POLL_STATUS : Phase::WAIT_START_RESP;
+        k_mutex_unlock(&lock_);
 
         int rc = deos_send(entry.node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
                            DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_START,
@@ -169,44 +204,51 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
         if (rc != 0) {
             LOG_ERR("ALL_AUTO failed to send CAL_START to %s: %d",
                     deos_node_name(entry.node), rc);
-            app_->set_state(DEOS_STATE_STANDBY);
+            k_mutex_lock(&lock_, K_FOREVER);
             phase_ = Phase::IDLE;
+            k_mutex_unlock(&lock_);
+            deos_state_set(DEOS_STATE_STANDBY);
             *out_fault_id = DEOS_FAULT_COMMUNICATION_TIMEOUT;
             return DEOS_CAL_STEP_FAILED;
         }
 
         LOG_INF("ALL_AUTO step %u/%u: started %s on %s",
-                current_idx_ + 1U, kAutoSeqCount,
+                idx + 1U, kAutoSeqCount,
                 deos_cal_routine_name(entry.routine_id), deos_node_name(entry.node));
-        phase_ = is_local_imu ? Phase::POLL_STATUS : Phase::WAIT_START_RESP;
         return DEOS_CAL_STEP_RUNNING;
     }
 
-    if (now_ms >= step_deadline_ms_) {
+    if (now_ms >= deadline) {
         LOG_ERR("ALL_AUTO step %s on %s timed out",
                 deos_cal_routine_name(entry.routine_id), deos_node_name(entry.node));
         deos_send(entry.node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
                   DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_ABORT, nullptr, 0);
-        app_->set_state(DEOS_STATE_STANDBY);
+        k_mutex_lock(&lock_, K_FOREVER);
         phase_ = Phase::IDLE;
+        k_mutex_unlock(&lock_);
+        deos_state_set(DEOS_STATE_STANDBY);
         *out_fault_id = DEOS_FAULT_CAL_TIMEOUT;
         return DEOS_CAL_STEP_FAILED;
     }
 
-    if (phase_ == Phase::WAIT_START_RESP) {
-        if (!remote_start_ack_) {
+    if (cur_phase == Phase::WAIT_START_RESP) {
+        if (!start_ack) {
             return DEOS_CAL_STEP_RUNNING;
         }
-        if (remote_start_result_ != DEOS_RESULT_SUCCESS) {
+        if (start_res != DEOS_RESULT_SUCCESS) {
             LOG_ERR("ALL_AUTO target %s rejected CAL_START (res=%u)",
-                    deos_node_name(entry.node), remote_start_result_);
-            app_->set_state(DEOS_STATE_STANDBY);
+                    deos_node_name(entry.node), start_res);
+            k_mutex_lock(&lock_, K_FOREVER);
             phase_ = Phase::IDLE;
+            k_mutex_unlock(&lock_);
+            deos_state_set(DEOS_STATE_STANDBY);
             *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
             return DEOS_CAL_STEP_FAILED;
         }
+        k_mutex_lock(&lock_, K_FOREVER);
         phase_ = Phase::POLL_STATUS;
         last_poll_ms_ = 0;
+        k_mutex_unlock(&lock_);
         return DEOS_CAL_STEP_RUNNING;
     }
 
@@ -221,23 +263,26 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
             target_fault = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st.last_fault_id));
         }
     } else {
-        if ((now_ms - last_poll_ms_) >= 200LL) {
+        if ((now_ms - last_poll) >= 200LL) {
+            k_mutex_lock(&lock_, K_FOREVER);
             last_poll_ms_ = now_ms;
+            k_mutex_unlock(&lock_);
             deos_send(entry.node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
                       DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_GET_STATUS, nullptr, 0);
         }
-        if (!remote_status_valid_) {
+        if (!status_valid) {
             return DEOS_CAL_STEP_RUNNING;
         }
-        target_state = remote_cal_state_;
-        target_fault = remote_fault_id_;
-        remote_status_valid_ = false;
+        target_state = rem_state;
+        target_fault = rem_fault;
     }
 
     if (target_state == DEOS_CAL_STATE_SAVED ||
         target_state == DEOS_CAL_STATE_COMPLETED_UNSAVED) {
+        k_mutex_lock(&lock_, K_FOREVER);
         current_idx_++;
         phase_ = Phase::SEND_START;
+        k_mutex_unlock(&lock_);
         return DEOS_CAL_STEP_RUNNING;
     }
 
@@ -245,8 +290,10 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
         LOG_ERR("ALL_AUTO step %s failed/aborted (state=%s, fault=0x%04X)",
                 deos_cal_routine_name(entry.routine_id),
                 deos_cal_state_name(target_state), target_fault);
-        app_->set_state(DEOS_STATE_STANDBY);
+        k_mutex_lock(&lock_, K_FOREVER);
         phase_ = Phase::IDLE;
+        k_mutex_unlock(&lock_);
+        deos_state_set(DEOS_STATE_STANDBY);
         *out_fault_id = (target_fault != 0) ? target_fault : DEOS_FAULT_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
@@ -255,15 +302,21 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
 }
 
 void CalibrationManager::handle_abort() {
+    deos_node_id_t abort_node = DEOS_NODE_INVALID;
+
+    k_mutex_lock(&lock_, K_FOREVER);
     if (phase_ != Phase::IDLE && current_idx_ < kAutoSeqCount) {
-        const auto &entry = kAutoSequence[current_idx_];
-        deos_send(entry.node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
-                  DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_ABORT, nullptr, 0);
+        abort_node = kAutoSequence[current_idx_].node;
     }
     phase_ = Phase::IDLE;
-    if (app_ && app_->get_state() == DEOS_STATE_CALIBRATING &&
-        !app_->safety_manager.is_estop_triggered()) {
-        app_->set_state(DEOS_STATE_STANDBY);
+    k_mutex_unlock(&lock_);
+
+    if (abort_node != DEOS_NODE_INVALID) {
+        deos_send(abort_node, DEOS_PRIO_CONFIG, DEOS_CLASS_REQUEST,
+                  DEOS_SERVICE_CALIBRATION, DEOS_CMD_CAL_ABORT, nullptr, 0);
+    }
+    if (estop_ && deos_state_get() == DEOS_STATE_CALIBRATING &&
+        !estop_->is_estop_active()) {
+        deos_state_set(DEOS_STATE_STANDBY);
     }
 }
-
