@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6f1d9997bc3b059559bacd7c4b6a5113d1ebbe0e
+  firmware: 75f6e0747986acaeb9c20a946794f2a2237acd66
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -49,7 +49,7 @@ apps/                       independently built Zephyr applications
   main_node/                central router/gateway, state authority, lighting, IMU, LoRa, Ethernet, CAN
   traction/                 CAN-FD traction endpoint, current active endpoint example
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
-  steering/                 skeleton/incomplete application
+  steering/                 CAN-FD steering endpoint (ZYT52 QDEC encoder + Hall zero-recalibration)
   brake/                    placeholder directory; no buildable application at snapshot
   diagnosis_control_node/   bidirectional CAN-FD <-> User USB CDC ACM diagnostic bridge node
   dummy_can/                CAN diagnostic/test node
@@ -287,9 +287,23 @@ web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard + .jsonl/.csv impor
 
 Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`. An optional non-blocking `sd_logger` thread (`src/sd_logger.c`) converts any `/SD:/import.csv` into JSONL on boot (logging imported rows and renaming to `import.csv.done`), writes a `session_start` marker, and appends both `rx` and `tx` DEOS frames as JSONL lines to `/SD:/deos_log.jsonl`.
 
+### steering
+
+```yaml
+node: STEERING_0x11
+router: false
+transport: CAN_FD
+board_overlays: [nucleo_h563zi]
+sensors: TIM1 QDEC (PE9/PE11, ZYT52 encoder) + Hall zero GPIO (PE14)
+actuator: src/steering_actuator.c (closed-loop PID / PWM / ADC telemetry placeholder template)
+calibration: DEOS_CAL_ROUTINE_STEERING_ZERO_CENTER (RAM-only incremental homing; mechanical constants in NVS via GCS)
+handlers: [STEERING_SET_TARGET_ANGLE, STEERING_SET_MODE, STEERING_GET_STATUS, GET_PARAMETER, SET_PARAMETER, SAVE_PARAMETERS, RESTORE_DEFAULTS]
+```
+
+Polls mutex-protected ZYT52 quadrature encoder (`src/steering_sensor.c`) and Hall center-zero sensor every 10 ms, and drives `steering_actuator_control_tick()` (`src/steering_actuator.c`) with 500 ms `ACTIVE` command-timeout watchdog and immediate output cutoff on `INIT`/`STANDBY`/`CALIBRATING`/`SAFE`/`FAULT`. Uses `deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING)` from `vehicle/safety_config.h` and raises `ERROR` faults + blocks leaving `INIT` if QDEC or Hall GPIO fails readiness. Mechanical constants (`encoder_cpr`, `gearbox_ratio`, `ratio_weight`) have no hardcoded defaults (start `0`/`NaN` with `INVALID_CONFIGURATION` fault, blocking `READY`/`ACTIVE`), are configured exclusively via Ground Control `SET_PARAMETER`/`SAVE_PARAMETERS` (validated against Devicetree `st,counts-per-revolution` SSOT), and persisted to NVS; incremental `zero_offset_counts` is strictly session-local in RAM (never saved to Flash). On each rising Hall pass (`hall == 1`) when configured, recalibrates the RAM zero reference if tyre angle is within ±10.00 deg (`STEERING_ZERO_TOLERANCE_CDEG = 1000`).
+
 ### incomplete_or_test_apps
 
-- `steering`: build skeleton; do not treat as a complete DEOS endpoint template.
 - `brake`: placeholder at snapshot.
 - `dummy_can`: diagnostic integration/test behavior, not production node architecture.
 - UART/LoRa sample apps: physical/framing experiments, not replacements for `main_node` transport.
