@@ -15,6 +15,7 @@ target_sources(app PRIVATE
     src/MainApp.cpp
     src/io/LightingController.cpp
     src/io/EstopSwitch.cpp
+    src/io/Gy85Driver.cpp
     src/io/ImuSensor.cpp
     src/system/EstopCoordinator.cpp
     src/system/HardwareWatchdog.cpp

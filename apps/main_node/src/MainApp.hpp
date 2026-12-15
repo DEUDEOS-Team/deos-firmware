@@ -3,6 +3,7 @@
 #include <deos/deos.h>
 #include <stdint.h>
 #include "calibration/CalibrationManager.hpp"
+#include "io/Gy85Driver.hpp"
 #include "io/ImuSensor.hpp"
 #include "io/LightingController.hpp"
 #include "network/NodeSupervisor.hpp"
@@ -28,7 +29,7 @@ public:
     bool is_autonomy_link_alive() const;
 
 private:
-    MainApp() = default;
+    MainApp() : imu_sensor_(gy85_driver_) {}
     ~MainApp() = default;
 
     MainApp(const MainApp&) = delete;
@@ -58,6 +59,7 @@ private:
     LightingController lighting_controller_;
     EstopCoordinator estop_coordinator_;
     HardwareWatchdog hw_watchdog_;
+    Gy85Driver gy85_driver_;
     ImuSensor imu_sensor_;
     CalibrationManager calibration_manager_;
     TransportManager transport_manager_;
