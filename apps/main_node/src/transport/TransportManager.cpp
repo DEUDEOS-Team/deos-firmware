@@ -97,7 +97,8 @@ deos_transport_t TransportManager::routing_policy(deos_node_id_t destination) {
         return DEOS_TRANSPORT_ETH_ROS_BRIDGE;
     } else if (destination == DEOS_NODE_TEXTUAL) {
         return DEOS_TRANSPORT_ETH_TEXTUAL;
-    } else if (destination >= DEOS_NODE_TRACTION && destination <= DEOS_NODE_BMS_GATEWAY) {
+    } else if ((destination >= DEOS_NODE_TRACTION && destination <= DEOS_NODE_BMS_GATEWAY) ||
+               destination == DEOS_NODE_DIAG_TOOL) {
         return DEOS_TRANSPORT_CAN_FD;
     }
     return DEOS_TRANSPORT_UNKNOWN;

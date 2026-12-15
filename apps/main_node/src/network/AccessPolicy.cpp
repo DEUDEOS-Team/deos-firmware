@@ -90,7 +90,8 @@ bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
         return (source_node == DEOS_NODE_GROUND_CONTROL);
 
     case DEOS_TRANSPORT_CAN_FD:
-        return (role_of(source_node) == Role::VEHICLE_ECU);
+        return (role_of(source_node) == Role::VEHICLE_ECU ||
+                source_node == DEOS_NODE_DIAG_TOOL);
 
     default:
         return false;

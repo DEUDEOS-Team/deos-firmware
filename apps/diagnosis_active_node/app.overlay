@@ -1,0 +1,15 @@
+/*
+ * Application Overlay for DEOS Diagnosis & Control Node
+ * Configures the primary CAN-FD controller and bitrates per DEOS ICD.
+ */
+/ {
+	chosen {
+		zephyr,can-primary = &fdcan1;
+	};
+};
+
+&fdcan1 {
+	status = "okay";
+	bitrate = <500000>;
+	bitrate-data = <2000000>;
+};
