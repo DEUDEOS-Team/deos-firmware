@@ -9,9 +9,16 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(deos_steering)
 
 target_sources(app PRIVATE
-    src/main.c
-    src/steering_sensor.c
-    src/steering_actuator.c
+    src/main.cpp
+    src/app/SteeringApp.cpp
+    src/app/SteeringParamStore.cpp
+    src/domain/SteeringPositionEstimator.cpp
+    src/domain/SteeringController.cpp
+    src/hal/stm32/Stm32QdecEncoder.cpp
+    src/hal/stm32/Stm32HallSensor.cpp
+    src/hal/stm32/Zyt52MotorDriver.cpp
+    src/hal/stm32/NucleoStatusLeds.cpp
+    src/hal/stm32/Stm32CanTransport.cpp
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c
     ../../lib/deos_core/src/deos_dispatch.c
@@ -33,3 +40,6 @@ zephyr_include_directories(../common/include)
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)
 zephyr_include_directories(../../lib/deos_transport_can/include)
+
+# Disable thread-safe statics for C++ to prevent __cxa_guard_* linker errors
+target_compile_options(app PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>)

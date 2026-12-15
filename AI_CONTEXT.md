@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 95bc882ce9adf94bbc9040cbf16639bae787b829
+  firmware: 01e3ed7984fc8aad35a71982b3b486f88fcd5414
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -293,14 +293,18 @@ Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CA
 node: STEERING_0x11
 router: false
 transport: CAN_FD
+language: C++17
 board_overlays: [nucleo_h563zi]
+hal_interfaces: src/hal/{IEncoderDriver,IHallSensor,IMotorDriver,IStatusIndicator,ICanTransport}.hpp
+hal_stm32: src/hal/stm32/{Stm32QdecEncoder,Stm32HallSensor,Zyt52MotorDriver,NucleoStatusLeds,Stm32CanTransport}.cpp
+domain: src/domain/{SteeringTypes.hpp,SteeringPositionEstimator.cpp,SteeringController.cpp}
+app: src/app/{SteeringParamStore.cpp,SteeringApp.cpp} + src/main.cpp (composition root)
 sensors: TIM1 QDEC (PE9/PE11, ZYT52 encoder) + Hall zero GPIO (PE14)
-actuator: src/steering_actuator.c (closed-loop PID / PWM / ADC telemetry placeholder template)
 calibration: DEOS_CAL_ROUTINE_STEERING_ZERO_CENTER (RAM-only incremental homing; mechanical constants in NVS via GCS)
 handlers: [STEERING_SET_TARGET_ANGLE, STEERING_SET_MODE, STEERING_GET_STATUS, GET_PARAMETER, SET_PARAMETER, SAVE_PARAMETERS, RESTORE_DEFAULTS]
 ```
 
-Polls mutex-protected ZYT52 quadrature encoder (`src/steering_sensor.c`) and Hall center-zero sensor every 10 ms, and drives `steering_actuator_control_tick()` (`src/steering_actuator.c`) with 500 ms `ACTIVE` command-timeout watchdog and immediate output cutoff on `INIT`/`STANDBY`/`CALIBRATING`/`SAFE`/`FAULT`. Uses `deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING)` from `vehicle/safety_config.h` and raises `ERROR` faults + blocks leaving `INIT` if QDEC or Hall GPIO fails readiness. Mechanical constants (`encoder_cpr`, `gearbox_ratio`, `ratio_weight`) have no hardcoded defaults (start `0`/`NaN` with `INVALID_CONFIGURATION` fault, blocking `READY`/`ACTIVE`), are configured exclusively via Ground Control `SET_PARAMETER`/`SAVE_PARAMETERS` (validated against Devicetree `st,counts-per-revolution` SSOT), and persisted to NVS; incremental `zero_offset_counts` is strictly session-local in RAM (never saved to Flash). On each rising Hall pass (`hall == 1`) when configured, recalibrates the RAM zero reference if tyre angle is within ±10.00 deg (`STEERING_ZERO_TOLERANCE_CDEG = 1000`).
+Modular C++17 SOLID architecture isolating all Devicetree/Zephyr hardware bindings inside `src/hal/stm32/` behind narrow interfaces in `src/hal/`; `src/main.cpp` statically wires concrete drivers into hardware-independent `SteeringPositionEstimator`, `SteeringController`, `SteeringParamStore`, and `SteeringApp`. Every 10 ms `SteeringApp::run()` polls the mutex-protected encoder/Hall estimator and drives `SteeringController::control_tick()` with a 500 ms `ACTIVE` command-timeout watchdog, overcurrent guard, and immediate `stop()` cutoff on `INIT`/`STANDBY`/`CALIBRATING`/`SAFE`/`FAULT` and CAN Bus-Off. Uses `deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING)` from `vehicle/safety_config.h` and raises `ERROR` faults + blocks leaving `INIT` if encoder or Hall init fails. Mechanical constants (`encoder_cpr`, `gearbox_ratio`, `ratio_weight`) have no hardcoded defaults (start `0`/`NaN` with `INVALID_CONFIGURATION` fault, blocking `READY`/`ACTIVE`), are configured exclusively via Ground Control `SET_PARAMETER`/`SAVE_PARAMETERS` (validated against hardware encoder CPR SSOT), and persisted to NVS (`0x0220`, schema v1); incremental `zero_offset_counts` is strictly session-local in RAM (never saved to Flash). On each rising Hall pass (`hall == 1`) when configured, recalibrates the RAM zero reference if tyre angle is within ±10.00 deg (`kZeroToleranceCdeg = 1000`).
 
 ### incomplete_or_test_apps
 
