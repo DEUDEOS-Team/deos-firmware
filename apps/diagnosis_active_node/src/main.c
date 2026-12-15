@@ -21,6 +21,8 @@ LOG_MODULE_REGISTER(diagnosis_active_node, LOG_LEVEL_INF);
 #define IMU_SUB_LEASE_TTL_S          10U    /* Auto-expires if diag node disconnects */
 #define IMU_SUB_INITIAL_DELAY_MS     500U
 #define IMU_SUB_RENEW_PERIOD_MS      5000U  /* Renew at half-TTL for seamless recovery */
+#define FAULT_POLL_INITIAL_DELAY_MS  1500U
+#define FAULT_POLL_STEP_PERIOD_MS    2500U  /* Staggered round-robin (5 s per node) */
 
 #define CAN_RX_QUEUE_SIZE            32
 #define UART_MAGIC_1                 0xAA
@@ -45,6 +47,13 @@ static atomic_t local_tx_seq = ATOMIC_INIT(0);
 static const struct device *can_dev;
 static const struct device *uart_bridge;
 static struct k_work_delayable imu_sub_work;
+static struct k_work_delayable fault_poll_work;
+
+static const deos_node_id_t fault_poll_targets[] = {
+    DEOS_NODE_IMU,
+    DEOS_NODE_MAIN_STM32,
+};
+static size_t fault_poll_index;
 
 /* CAN RX ISR: enqueue only, never log or decode here */
 static void can_rx_callback(const struct device *dev, struct can_frame *frame, void *user_data)
@@ -211,6 +220,30 @@ static void imu_subscribe_work_handler(struct k_work *work)
     k_work_reschedule(&imu_sub_work, K_MSEC(IMU_SUB_RENEW_PERIOD_MS));
 }
 
+static void fault_poll_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+
+    deos_node_id_t target = fault_poll_targets[fault_poll_index];
+    fault_poll_index = (fault_poll_index + 1U) % ARRAY_SIZE(fault_poll_targets);
+
+    deos_message_t req_msg;
+    memset(&req_msg, 0, sizeof(req_msg));
+    req_msg.priority = DEOS_PRIO_LOW;
+    req_msg.message_class = DEOS_CLASS_REQUEST;
+    req_msg.service = DEOS_SERVICE_DIAGNOSTIC;
+    req_msg.destination = target;
+    req_msg.source = DIAG_LOCAL_NODE_ID;
+    req_msg.version = DEOS_PROTOCOL_VERSION;
+    req_msg.sequence = (uint8_t)(atomic_inc(&local_tx_seq) & 0xFF);
+    req_msg.command = DEOS_CMD_DIAG_GET_FAULTS;
+    req_msg.payload_len = 0;
+
+    (void)send_deos_message_can(&req_msg);
+
+    k_work_reschedule(&fault_poll_work, K_MSEC(FAULT_POLL_STEP_PERIOD_MS));
+}
+
 static inline int abs_i16(int16_t v)
 {
     return (v < 0) ? -(int)v : (int)v;
@@ -267,6 +300,23 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
                 sign_i16(gyro_y),  gy / 100, gy % 100,
                 sign_i16(gyro_z),  gz / 100, gz % 100,
                 (int)mag_x, (int)mag_y, (int)mag_z);
+        return;
+    }
+
+    if (msg->service == DEOS_SERVICE_DIAGNOSTIC &&
+        msg->command == DEOS_CMD_DIAG_GET_FAULTS &&
+        msg->payload_len >= sizeof(struct deos_diagnostic_fault_payload))
+    {
+        uint16_t fault_id = deos_get_u16_le(&msg->payload[0]);
+        if (fault_id != DEOS_FAULT_ID_END_OF_LIST)
+        {
+            uint8_t severity = msg->payload[2];
+            uint8_t state = msg->payload[3];
+            uint16_t count = deos_get_u16_le(&msg->payload[4]);
+            uint32_t last_ms = deos_get_u32_le(&msg->payload[6]);
+            LOG_WRN("FAULT | src=0x%02X id=0x%04X sev=%u state=%u cnt=%u t=%u ms",
+                    msg->source, fault_id, severity, state, count, last_ms);
+        }
     }
 }
 
@@ -484,6 +534,10 @@ int main(void)
     /* Schedule active IMU subscription as DEOS_NODE_DIAG_TOOL (0xF0) with periodic lease renewal */
     k_work_init_delayable(&imu_sub_work, imu_subscribe_work_handler);
     k_work_schedule(&imu_sub_work, K_MSEC(IMU_SUB_INITIAL_DELAY_MS));
+
+    /* Schedule staggered GET_FAULTS polling for IMU (0x13) and MAIN_STM32 (0x03) */
+    k_work_init_delayable(&fault_poll_work, fault_poll_work_handler);
+    k_work_schedule(&fault_poll_work, K_MSEC(FAULT_POLL_INITIAL_DELAY_MS));
 
     LOG_INF("DEOS Active Diagnostic Node (0x%02X) started (CAN=%s, CDC=%s, SD=%s, IMU sub=%u ms)",
             DIAG_LOCAL_NODE_ID, can_dev->name, uart_bridge->name,

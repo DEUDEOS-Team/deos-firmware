@@ -298,7 +298,7 @@ board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 active_subscriptions: "DEOS_NODE_IMU (0x13) -> SENSORS/IMU_DATA (100 ms interval, 10 s lease TTL, renewed every 5 s)"
 ```
 
-Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL), mirrors outbound frames to USB/SD, logs `SUBSCRIBE` ACKs, and decodes incoming `IMU_DATA` telemetry to the ST-Link console in addition to streaming all frames to `tools/can_diagnostics_web/`.
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL), and polls `DIAGNOSTIC/GET_FAULTS` round-robin every 2.5 s across `DEOS_NODE_IMU (0x13)` and `DEOS_NODE_MAIN_STM32 (0x03)` (5 s per node), mirroring outbound frames to USB/SD, logging `SUBSCRIBE` ACKs, faults, and decoded `IMU_DATA` telemetry to the ST-Link console in addition to streaming all frames to `tools/can_diagnostics_web/`.
 
 ### steering
 
