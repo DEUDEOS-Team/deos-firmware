@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 01e3ed7984fc8aad35a71982b3b486f88fcd5414
+  firmware: f6f059e0752dee86941cf688253262e02f674bb7
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -52,6 +52,7 @@ apps/                       independently built Zephyr applications
   steering/                 CAN-FD steering endpoint (ZYT52 QDEC encoder + Hall zero-recalibration)
   brake/                    placeholder directory; no buildable application at snapshot
   diagnosis_control_node/   bidirectional CAN-FD <-> User USB CDC ACM diagnostic bridge node
+  diagnosis_active_node/    active DIAG_TOOL (0xF0) CAN-FD bridge + SD logger with automatic IMU subscription
   dummy_can/                CAN diagnostic/test node
   dummy_uart/               UART/frame test application
   lora_transmitter/         standalone LoRa transport test application
@@ -120,7 +121,7 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 | `0x20` | `DEOS_NODE_BMS_MAIN` | hosted by `bms_gateway`; CAN-FD |
 | `0x21` | `DEOS_NODE_BMS_AUX` | hosted by `bms_gateway`; CAN-FD |
 | `0x30` | `DEOS_NODE_BMS_GATEWAY` | physical `apps/bms_gateway`; CAN-FD |
-| `0xF0` | `DEOS_NODE_DIAG_TOOL` | Future CAN-bus diagnostic tool (currently unrouted/`UNKNOWN` on `main_node`; `dummy_can` uses it for CAN testing) |
+| `0xF0` | `DEOS_NODE_DIAG_TOOL` | CAN-FD diagnostic tool (`apps/diagnosis_active_node`, `dummy_can`); routed to `CAN_FD` and authorized on `CAN_FD` ingress (`Role::OPERATOR`) |
 | `0xFE` | `DEOS_NODE_CAN_BROADCAST` | local delivery plus CAN-only forwarding |
 | `0xFF` | `DEOS_NODE_GLOBAL_BROADCAST` | local delivery plus all registered physical transports except ingress |
 
@@ -188,11 +189,11 @@ CAN_BROADCAST: CAN_FD
 GROUND_CONTROL: UART_LORA
 ROS_BRIDGE: ETH_ROS_BRIDGE
 TEXTUAL: ETH_TEXTUAL
-TRACTION..BMS_GATEWAY: CAN_FD
+TRACTION..BMS_GATEWAY, DIAG_TOOL: CAN_FD
 otherwise: UNKNOWN/drop
 ```
 
-Invariant: Split Horizon & Router Ingress ACL. A received packet is not forwarded back to its ingress transport. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `TEXTUAL` only on `ETH_TEXTUAL`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` only on `CAN_FD`; never `MAIN_STM32`/`IMU`/broadcast/invalid), and Layer 2 enforces role-based management authorization (`OPERATOR` = `GROUND_CONTROL`/`TEXTUAL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, consumed by `AppConfig::kEstopOwnerNodes[]` and `deos_vehicle_register_safe_sources()`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator/lighting `COMMAND`s (`TRACTION`/`STEERING`/`BRAKE`/`LIGHTING`) are forwarded without router blocking — when `DEOS_MODE_MANUAL` is active and `ROS_BRIDGE` sends a `COMMAND`, the router still forwards it while emitting a rate-limited `LOG_WRN` and `DEOS_FAULT_ROUTER_ACCESS_DENIED (WARNING)`; `GET_MODE` is readable by all valid roles; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
+Invariant: Split Horizon & Router Ingress ACL. A received packet is not forwarded back to its ingress transport. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `TEXTUAL` only on `ETH_TEXTUAL`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` plus `DIAG_TOOL (0xF0)` only on `CAN_FD`; never `MAIN_STM32`/`IMU`/broadcast/invalid), and Layer 2 enforces role-based management authorization (`OPERATOR` = `GROUND_CONTROL`/`TEXTUAL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, consumed by `AppConfig::kEstopOwnerNodes[]` and `deos_vehicle_register_safe_sources()`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator/lighting `COMMAND`s (`TRACTION`/`STEERING`/`BRAKE`/`LIGHTING`) are forwarded without router blocking — when `DEOS_MODE_MANUAL` is active and `ROS_BRIDGE` sends a `COMMAND`, the router still forwards it while emitting a rate-limited `LOG_WRN` and `DEOS_FAULT_ROUTER_ACCESS_DENIED (WARNING)`; `GET_MODE` is readable by all valid roles; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
 
 Broadcast intent:
 
@@ -286,6 +287,18 @@ web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard + .jsonl/.csv impor
 ```
 
 Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`. An optional non-blocking `sd_logger` thread (`src/sd_logger.c`) converts any `/SD:/import.csv` into JSONL on boot (logging imported rows and renaming to `import.csv.done`), writes a `session_start` marker, and appends both `rx` and `tx` DEOS frames as JSONL lines to `/SD:/deos_log.jsonl`.
+
+### diagnosis_active_node
+
+```yaml
+node: DIAG_TOOL_0xF0
+mode: active CAN-FD diagnostic node + bidirectional CAN-FD <-> User USB CDC ACM bridge + SPI microSD JSONL logger
+transport: direct Zephyr CAN API + deos_can_codec + USB CDC ACM (ring_buf, no deos_core runtime)
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
+active_subscriptions: "DEOS_NODE_IMU (0x13) -> SENSORS/IMU_DATA (100 ms interval, 10 s lease TTL, renewed every 5 s)"
+```
+
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL), mirrors outbound frames to USB/SD, logs `SUBSCRIBE` ACKs, and decodes incoming `IMU_DATA` telemetry to the ST-Link console in addition to streaming all frames to `tools/can_diagnostics_web/`.
 
 ### steering
 
