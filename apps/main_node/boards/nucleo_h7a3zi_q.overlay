@@ -15,6 +15,9 @@
     aliases {
         lora-uart = &lpuart1;
         imu-i2c = &i2c1;
+        imu-accel-int1 = &gy85_accel_int1;
+        imu-gyro-int1 = &gy85_gyro_int1;
+        imu-mag-drdy = &gy85_mag_drdy;
         led2 = &my_red_led;
     };
 
@@ -62,6 +65,28 @@
         lora_aux: lora_aux {
             gpios = <&gpiod 5 GPIO_ACTIVE_HIGH>;
             label = "LoRa AUX Pin";
+        };
+    };
+
+    /* GY-85 Interrupt / Data-Ready Physical Pin Mapping (Arduino R3 D5, D6, D7)
+     * Distinct EXTI lines (EXTI11, EXTI8, EXTI12) - no conflict with PC13 (EXTI13) or PD5 (EXTI5)
+     */
+    gy85_interrupts {
+        compatible = "gpio-keys";
+
+        gy85_accel_int1: gy85_accel_int1 {
+            gpios = <&gpioe 11 GPIO_ACTIVE_HIGH>; /* D5 - ADXL345 INT1 (EXTI11) */
+            label = "GY-85 ADXL345 INT1";
+        };
+
+        gy85_gyro_int1: gy85_gyro_int1 {
+            gpios = <&gpioa 8 GPIO_ACTIVE_HIGH>;  /* D6 - ITG3205 INT1 (EXTI8) */
+            label = "GY-85 ITG3205 INT1";
+        };
+
+        gy85_mag_drdy: gy85_mag_drdy {
+            gpios = <&gpiog 12 GPIO_ACTIVE_LOW>;  /* D7 - HMC5883L DRDY (EXTI12, active-low pulse) */
+            label = "GY-85 Magnetometer DRDY";
         };
     };
 };
