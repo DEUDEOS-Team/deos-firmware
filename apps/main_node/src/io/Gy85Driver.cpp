@@ -268,11 +268,14 @@ int Gy85Driver::init_locked(bool allow_bus_recovery) {
     int rc_accel = init_adxl345();
     int rc_gyro  = (rc_accel == 0) ? init_itg3205() : rc_accel;
 
-    /* One-shot bus recovery if a prior reset left an I2C slave holding SDA low */
+    /*
+     * Re-configure STM32 I2C peripheral on initial failure (avoid Zephyr 4.4
+     * i2c_stm32_recover_bus() which self-deadlocks on data->bus_mutex).
+     */
     if (allow_bus_recovery && (rc_accel != 0 || rc_gyro != 0)) {
-        LOG_WRN("GY-85 initial probe failed (accel=%d, gyro=%d); attempting I2C bus recovery",
+        LOG_WRN("GY-85 initial probe failed (accel=%d, gyro=%d); re-initializing I2C peripheral",
                 rc_accel, rc_gyro);
-        (void)i2c_recover_bus(i2c_dev_);
+        (void)i2c_configure(i2c_dev_, I2C_SPEED_SET(I2C_SPEED_STANDARD) | I2C_MODE_CONTROLLER);
         k_msleep(5);
 
         rc_accel = init_adxl345();
@@ -374,9 +377,9 @@ void Gy85Driver::try_recover_bus_locked(int64_t now_ms) {
     }
     last_recovery_ms_ = now_ms;
 
-    LOG_WRN("GY-85 attempting I2C bus recovery & chip re-init");
+    LOG_WRN("GY-85 attempting I2C peripheral re-init");
     if (i2c_dev_ && device_is_ready(i2c_dev_)) {
-        (void)i2c_recover_bus(i2c_dev_);
+        (void)i2c_configure(i2c_dev_, I2C_SPEED_SET(I2C_SPEED_STANDARD) | I2C_MODE_CONTROLLER);
         k_msleep(5);
     }
     (void)init_locked(false);
