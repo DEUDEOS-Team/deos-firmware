@@ -140,9 +140,16 @@ bool Gy85Driver::is_ready() const {
 
 int Gy85Driver::init_adxl345() {
     uint8_t devid = 0U;
+    const int64_t t0 = k_uptime_get();
     int rc = i2c_reg_read_byte(i2c_dev_, kAdxl345Addr, kAdxl345RegDevid, &devid);
     if (rc != 0) {
-        LOG_ERR("ADXL345 (0x%02X) I2C read DEVID failed: %d", kAdxl345Addr, rc);
+        const int64_t dt_ms = k_uptime_get() - t0;
+        if (dt_ms >= 35) {
+            LOG_ERR("ADXL345 (0x%02X) I2C TIMEOUT (%lld ms, rc=%d) - SCL/SDA stuck LOW (check power/GND/wiring)",
+                    kAdxl345Addr, dt_ms, rc);
+        } else {
+            LOG_ERR("ADXL345 (0x%02X) I2C NACK (%lld ms, rc=%d)", kAdxl345Addr, dt_ms, rc);
+        }
         return rc;
     }
     if (devid != kAdxl345DevidVal) {
