@@ -23,6 +23,19 @@ struct DeosBmsStatus {
 };
 
 class BmsGateway;
+class BmsDevice;
+
+/* Uzun liste cevaplari (16 hucre voltaji, 16 balancing durumu) handler icinde
+ * DEGIL, bu kuyruk uzerinden ayri bir thread'de gonderilir. */
+enum class ListJob : uint8_t { CellVoltages, Balancing };
+
+struct ListRequest {
+  BmsDevice *device;
+  deos_node_id_t target;
+  ListJob job;
+};
+
+K_MSGQ_DEFINE(list_job_queue, sizeof(ListRequest), 8, 4);
 
 class BmsDevice {
 private:
@@ -38,13 +51,13 @@ private:
   deos_node_id_t pending_get_balancing_requester;
 
 public:
-  BmsDevice(deos_node_id_t node_id, uint8_t board_id)
+  BmsDevice(deos_node_id_t node_id, uint8_t board_id, uint8_t cell_count)
       : deos_node_id(node_id), daly_board_number(board_id), is_online(false),
         last_rx_timestamp(0), pending_get_status_requester(DEOS_NODE_INVALID),
         pending_get_cells_requester(DEOS_NODE_INVALID),
         pending_get_balancing_requester(DEOS_NODE_INVALID) {
     memset(&status.pack_info, 0, sizeof(status.pack_info));
-    status.pack_info.cell_count = 16;
+    status.pack_info.cell_count = cell_count;
     status.pack_info.temperature_sensor_count = 1;
   }
 
@@ -93,15 +106,28 @@ public:
     if (!current_online && !comm_fault_raised) {
       uint16_t fault_id = (daly_board_number == DALY_BOARD_MAIN) ? DEOS_FAULT_GW_MAIN_COMM_LOST : DEOS_FAULT_GW_AUX_COMM_LOST;
       deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, fault_id, DEOS_FAULT_SEVERITY_ERROR);
+
+      /* Daha once veri gelmisti ama simdi kesildi: bu BMS'in verisine artik
+       * guvenilemez. BMS dugumu CRITICAL fault ile FAULT durumuna gecer;
+       * main_node bunu gorup araci durdurur. (Acilista hic veri gelmemisse
+       * dugum zaten INIT'te kalir ve araci arm ettirmez, ekstra fault gerekmez.) */
+      if (is_online) {
+        deos_fault_raise_for_node(deos_node_id, DEOS_FAULT_COMMUNICATION_TIMEOUT,
+                                  DEOS_FAULT_SEVERITY_CRITICAL);
+      }
       comm_fault_raised = true;
       LOG_ERR("BMS Board %d Comm Lost! Raising Fault 0x%04X", daly_board_number, fault_id);
     } else if (current_online && comm_fault_raised) {
       uint16_t fault_id = (daly_board_number == DALY_BOARD_MAIN) ? DEOS_FAULT_GW_MAIN_COMM_LOST : DEOS_FAULT_GW_AUX_COMM_LOST;
       deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, fault_id);
+      /* Fault pasif olur ama dugum FAULT'ta kalir; STANDBY'a donmek icin
+       * operatorun SET_STATE(STANDBY) gondermesi gerekir (sistem kurali). */
+      deos_fault_set_inactive_for_node(deos_node_id, DEOS_FAULT_COMMUNICATION_TIMEOUT);
       comm_fault_raised = false;
       LOG_INF("BMS Board %d Comm Restored. Clearing Fault 0x%04X", daly_board_number, fault_id);
     }
   }
+
   /* Daly'den herhangi bir veri geldiginde cagrilir.
    * Ilk veri geldiginde bu BMS "hazirim" (STANDBY) der. */
   void markRx() {
@@ -125,8 +151,9 @@ public:
 
 class BmsGateway {
 private:
-  BmsDevice devices[2] = {BmsDevice(DEOS_NODE_BMS_MAIN, DALY_BOARD_MAIN),
-                          BmsDevice(DEOS_NODE_BMS_AUX, DALY_BOARD_AUX)};
+  BmsDevice devices[2] = {
+      BmsDevice(DEOS_NODE_BMS_MAIN, DALY_BOARD_MAIN, DALY_MAIN_CELL_COUNT),
+      BmsDevice(DEOS_NODE_BMS_AUX, DALY_BOARD_AUX, DALY_AUX_CELL_COUNT)};
 
   const device *can_daly;
 
@@ -199,6 +226,14 @@ public:
     can_send(can_daly, &frame, K_MSEC(100), nullptr, nullptr);
   }
 
+  /* Liste gonderme isini kuyruga birakir, hemen geri doner (beklemez). */
+  void queueList(BmsDevice *device, deos_node_id_t target, ListJob job) {
+    ListRequest req = {device, target, job};
+    if (k_msgq_put(&list_job_queue, &req, K_NO_WAIT) != 0) {
+      LOG_WRN("Liste kuyrugu dolu, istek atlandi");
+    }
+  }
+
   void sendBmsStatus(BmsDevice *device, deos_node_id_t target_node) {
     const auto &status = device->getStatus();
 
@@ -219,7 +254,7 @@ public:
       deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
                           DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
                           DEOS_CMD_BMS_CELL_VOLTAGE, &cell_pl, sizeof(cell_pl));
-      k_msleep(10);
+      k_msleep(BMS_LIST_ITEM_PERIOD_MS); /* ICD: elemanlar arasi nominal 100 ms */
     }
 
     /* End of list */
@@ -243,13 +278,13 @@ public:
       deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
                           DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
                           DEOS_CMD_BMS_BALANCING, &bal_pl, sizeof(bal_pl));
-      k_msleep(5);
+      k_msleep(BMS_LIST_ITEM_PERIOD_MS); /* ICD: elemanlar arasi nominal 100 ms */
     }
 
     /* End of list */
     struct deos_bms_balancing_payload end_pl = {0};
     end_pl.cell_index = 0x00;
-    end_pl.balancing_state = status.balancing_mode;
+    end_pl.balancing_state = 0x00; /* ICD: liste sonu = (0x00, 0x00) */
 
     deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
                         DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
@@ -292,7 +327,7 @@ public:
       } else if (msg->command == DEOS_CMD_BMS_GET_CELL_VOLTAGES) {
         if (k_uptime_get() - device->getLastRxTimestamp() <
             BMS_CACHE_FRESHNESS_MS) {
-          gw->sendCellVoltages(device, msg->source);
+          gw->queueList(device, msg->source, ListJob::CellVoltages);
         } else {
           device->setPendingCellsRequester(msg->source);
           gw->sendDalyRequest(0x95, device->getBoardId());
@@ -300,7 +335,7 @@ public:
       } else if (msg->command == DEOS_CMD_BMS_GET_BALANCING) {
         if (k_uptime_get() - device->getLastRxTimestamp() <
             BMS_CACHE_FRESHNESS_MS) {
-          gw->sendBalancing(device, msg->source);
+          gw->queueList(device, msg->source, ListJob::Balancing);
         } else {
           device->setPendingBalancingRequester(msg->source);
           gw->sendDalyRequest(0x4D, device->getBoardId());
@@ -377,36 +412,46 @@ void BmsDevice::updatePackStatus(const DalyPackInfo &info) {
 }
 
 void BmsDevice::updateCellStatus(const DalyCellInfo &info) {
-  uint8_t base_idx = (info.frame_index - 1) * 3;
-  uint16_t min_v = 0xFFFF;
-  uint16_t max_v = 0;
+  const uint8_t cell_count = status.pack_info.cell_count;
+
+  /* Daly her frame'de 3 hucre yollar, frame numarasi 1'den baslar. */
+  if (info.frame_index == 0) {
+    return;
+  }
+  const uint16_t base_idx = static_cast<uint16_t>(info.frame_index - 1) * 3;
 
   for (int i = 0; i < 3; i++) {
-    if (base_idx + i < 32) {
+    /* Pakette olmayan hucreleri (ornegin 7S'de 8. ve 9. hucre) yok say */
+    if (base_idx + i < cell_count) {
       status.cell_voltages_mV[base_idx + i] = info.cell_v_mV[i];
-
-      if (info.cell_v_mV[i] > 0 && info.cell_v_mV[i] < min_v)
-        min_v = info.cell_v_mV[i];
-      if (info.cell_v_mV[i] > max_v)
-        max_v = info.cell_v_mV[i];
     }
   }
 
-  if (min_v < status.pack_info.minimum_cell_voltage ||
-      status.pack_info.minimum_cell_voltage == 0) {
-    status.pack_info.minimum_cell_voltage = min_v;
+  /* Min/max'i her seferinde TUM hucrelerden yeniden hesapla, eski degerler kalmasin */
+  uint16_t min_v = 0xFFFF;
+  uint16_t max_v = 0;
+  for (uint8_t i = 0; i < cell_count; i++) {
+    const uint16_t v = status.cell_voltages_mV[i];
+    if (v == 0) {
+      continue; /* henuz okunmamis hucre */
+    }
+    if (v < min_v) {
+      min_v = v;
+    }
+    if (v > max_v) {
+      max_v = v;
+    }
   }
-  if (max_v > status.pack_info.maximum_cell_voltage) {
-    status.pack_info.maximum_cell_voltage = max_v;
-  }
+  status.pack_info.minimum_cell_voltage = (min_v == 0xFFFF) ? 0 : min_v;
+  status.pack_info.maximum_cell_voltage = max_v;
 
   markRx();
 
-  if (info.frame_index == (status.pack_info.cell_count + 2) / 3 &&
+  if (info.frame_index == (cell_count + 2) / 3 &&
       pending_get_cells_requester != DEOS_NODE_INVALID &&
       BmsGateway::getInstance()) {
-    BmsGateway::getInstance()->sendCellVoltages(this,
-                                                pending_get_cells_requester);
+    BmsGateway::getInstance()->queueList(this, pending_get_cells_requester,
+                                         ListJob::CellVoltages);
     clearPendingCellsRequester();
   }
 }
@@ -425,8 +470,8 @@ void BmsDevice::updateBalancingCells(const DalyBalancingCells &info) {
 
   if (pending_get_balancing_requester != DEOS_NODE_INVALID &&
       BmsGateway::getInstance()) {
-    BmsGateway::getInstance()->sendBalancing(this,
-                                             pending_get_balancing_requester);
+    BmsGateway::getInstance()->queueList(this, pending_get_balancing_requester,
+                                         ListJob::Balancing);
     clearPendingBalancingRequester();
   }
 }
@@ -470,6 +515,27 @@ static void daly_rx_thread(void) {
 
 K_THREAD_DEFINE(gateway_thread_id, 2048, daly_rx_thread, nullptr, nullptr,
                 nullptr, 5, 0, 0);
+
+/* Kuyruktaki liste isteklerini sirayla gonderir. Buradaki k_msleep sorun
+ * degil: bu thread'in baska isi yok, DEOS mesaj dagitimini bekletmez. */
+static void list_sender_thread(void) {
+  ListRequest req;
+  while (1) {
+    k_msgq_get(&list_job_queue, &req, K_FOREVER);
+    BmsGateway *gw = BmsGateway::getInstance();
+    if (!gw) {
+      continue;
+    }
+    if (req.job == ListJob::CellVoltages) {
+      gw->sendCellVoltages(req.device, req.target);
+    } else {
+      gw->sendBalancing(req.device, req.target);
+    }
+  }
+}
+
+K_THREAD_DEFINE(list_sender_thread_id, 2048, list_sender_thread, nullptr,
+                nullptr, nullptr, 7, 0, 0);
 
 static void daly_polling_thread(void) {
   while (1) {
