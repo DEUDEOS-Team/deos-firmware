@@ -9,18 +9,19 @@
 namespace steering::domain {
 
 /**
- * @brief Hardware-independent closed-loop steering actuator controller (SRP / DIP).
+ * @brief Hardware-independent steering actuator controller (SRP / DIP).
  *
  * Depends strictly on IMotorDriver. Owns:
- *  - 64-bit overflow-safe PID + deadband position tracking (derivative-on-measurement)
- *  - Angular velocity slew-rate limiting (target_ang_vel_cdeg_s) & software endstops
+ *  - Simple bench-test open-loop/deadband output placeholder (ready for custom control law)
+ *  - Software endstop clamping
  *  - ACTIVE command-timeout watchdog (#20)
  *  - Latching overcurrent cutoff & immediate fail-safe stop()
  *  - Thread-safe telemetry snapshots (#24)
  */
 class SteeringController {
 public:
-    static constexpr int32_t kControlPeriodMs = 10;
+    static constexpr int32_t kControlPeriodMs  = 10;
+    static constexpr int16_t kTestDutyPermille = 200; /* +-20.0% gentle bench-test drive */
 
     explicit SteeringController(hal::IMotorDriver &motor);
 
@@ -35,12 +36,12 @@ public:
     int set_target(int16_t target_angle_cdeg, uint16_t target_ang_vel_cdeg_s);
 
     /**
-     * @brief Immediately cut motor output and reset closed-loop integrator.
+     * @brief Immediately cut motor output and stop tracking.
      */
     void stop();
 
     /**
-     * @brief Periodic closed-loop control tick (10 ms).
+     * @brief Periodic control tick (10 ms).
      */
     ControlTickResult control_tick(int16_t current_angle_cdeg, bool allow_drive);
 
@@ -62,7 +63,6 @@ private:
 
     mutable struct k_mutex lock_{};
     int16_t  target_angle_cdeg_{0};
-    int16_t  ramped_target_cdeg_{0};
     uint16_t target_ang_vel_cdeg_s_{0U};
     int16_t  duty_permille_{0};
     uint16_t motor_current_deci_a_{0U};
@@ -75,11 +75,8 @@ private:
     uint16_t deadband_cdeg_{kDefaultDeadbandCdeg};
     uint16_t current_limit_deci_a_{kDefaultCurrentLimDa};
     uint16_t cmd_timeout_ms_{kDefaultCmdTimeoutMs};
-    int32_t  integral_accum_{0};
-    int16_t  prev_angle_cdeg_{0};
-    bool     prev_angle_seeded_{false};
-    bool     ramp_seeded_{false};
     int64_t  last_cmd_ms_{0};
+    int64_t  last_test_log_ms_{0};
     bool     tracking_{false};
     bool     cmd_timed_out_{false};
     bool     overcurrent_tripped_{false};
