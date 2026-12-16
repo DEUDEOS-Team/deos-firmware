@@ -50,36 +50,35 @@ void SteeringPositionEstimator::recompute_angles_locked() {
     /* Single Source of Truth (SSOT): counts_per_sw_rev derived dynamically from runtime config */
     const double counts_per_sw_rev =
         static_cast<double>(hw_cfg_.encoder_cpr) * static_cast<double>(hw_cfg_.gearbox_ratio);
-    if (counts_per_sw_rev <= 0.0) {
+    if (!isfinite(counts_per_sw_rev) || counts_per_sw_rev <= 0.0) {
         state_.steering_wheel_angle_cdeg = 0;
         state_.wheel_angle_cdeg = 0;
         return;
     }
 
     const int64_t rel_counts = state_.raw_counts - state_.zero_offset_counts;
-    double sw_cdeg_d = (static_cast<double>(rel_counts) * 36000.0) / counts_per_sw_rev;
+    const double sw_cdeg_d = (static_cast<double>(rel_counts) * 36000.0) / counts_per_sw_rev;
+    double sw_rounded = (sw_cdeg_d >= 0.0) ? floor(sw_cdeg_d + 0.5) : ceil(sw_cdeg_d - 0.5);
 
-    if (sw_cdeg_d > static_cast<double>(INT32_MAX)) {
-        sw_cdeg_d = static_cast<double>(INT32_MAX);
-    } else if (sw_cdeg_d < static_cast<double>(INT32_MIN)) {
-        sw_cdeg_d = static_cast<double>(INT32_MIN);
+    if (sw_rounded > static_cast<double>(INT32_MAX)) {
+        sw_rounded = static_cast<double>(INT32_MAX);
+    } else if (sw_rounded < static_cast<double>(INT32_MIN)) {
+        sw_rounded = static_cast<double>(INT32_MIN);
     }
 
-    const int32_t sw_cdeg = static_cast<int32_t>(
-        (sw_cdeg_d >= 0.0) ? (sw_cdeg_d + 0.5) : (sw_cdeg_d - 0.5));
+    const int32_t sw_cdeg = static_cast<int32_t>(sw_rounded);
     state_.steering_wheel_angle_cdeg = sw_cdeg;
 
-    /* Linear mapping (zero offset): tyre_angle = ratio_weight * steering_wheel_angle */
-    const float tyre_f = static_cast<float>(sw_cdeg) * hw_cfg_.ratio_weight;
-    int32_t tyre_cdeg = static_cast<int32_t>(
-        (tyre_f >= 0.0f) ? (tyre_f + 0.5f) : (tyre_f - 0.5f));
+    /* Linear mapping: tyre_angle = ratio_weight * steering_wheel_angle (overflow-safe double clamp) */
+    const double tyre_d = static_cast<double>(sw_cdeg) * static_cast<double>(hw_cfg_.ratio_weight);
+    double tyre_rounded = (tyre_d >= 0.0) ? floor(tyre_d + 0.5) : ceil(tyre_d - 0.5);
 
-    if (tyre_cdeg > INT16_MAX) {
-        tyre_cdeg = INT16_MAX;
-    } else if (tyre_cdeg < INT16_MIN) {
-        tyre_cdeg = INT16_MIN;
+    if (tyre_rounded > static_cast<double>(INT16_MAX)) {
+        tyre_rounded = static_cast<double>(INT16_MAX);
+    } else if (tyre_rounded < static_cast<double>(INT16_MIN)) {
+        tyre_rounded = static_cast<double>(INT16_MIN);
     }
-    state_.wheel_angle_cdeg = static_cast<int16_t>(tyre_cdeg);
+    state_.wheel_angle_cdeg = static_cast<int16_t>(tyre_rounded);
 }
 
 /* Must be called with lock_ held */
@@ -112,11 +111,12 @@ int SteeringPositionEstimator::init(bool *out_hall_ready, bool *out_encoder_read
     bool hall_ok = (hall_rc == 0) && hall_.is_ready();
     bool init_hall_val = false;
     if (hall_ok) {
-        int read_rc = hall_.read(init_hall_val);
+        const int read_rc = hall_.read(init_hall_val);
         if (read_rc != 0) {
             hall_ok = false;
             hall_rc = read_rc;
         }
+        (void)hall_.consume_rising_edge();
     }
     if (!hall_ok) {
         ret = (hall_rc != 0) ? hall_rc : -ENODEV;
@@ -127,7 +127,7 @@ int SteeringPositionEstimator::init(bool *out_hall_ready, bool *out_encoder_read
     uint32_t seed_cnt = 0U;
     bool seeded = false;
     if (enc_ok) {
-        int read_rc = encoder_.read_raw_count(seed_cnt);
+        const int read_rc = encoder_.read_raw_count(seed_cnt);
         if (read_rc == 0) {
             seeded = true;
         } else {
@@ -140,7 +140,7 @@ int SteeringPositionEstimator::init(bool *out_hall_ready, bool *out_encoder_read
     }
 
     k_mutex_lock(&lock_, K_FOREVER);
-    /* Start unconfigured (0 / NAN) and with RAM-only zero_offset_counts = 0 */
+    /* Start unconfigured (0 / NAN) and unhomed (zero_offset_counts = 0) */
     hw_cfg_ = SteeringHwConfig{};
 
     state_ = SteeringSensorSnapshot{};
@@ -191,17 +191,16 @@ int SteeringPositionEstimator::set_hw_config(const SteeringHwConfig &cfg, bool *
     if (out_cpr_mismatch != nullptr) {
         *out_cpr_mismatch = mismatch;
     }
+    if (mismatch) {
+        LOG_WRN("Rejected encoder_cpr (%u) != hardware encoder CPR (%u)", cfg.encoder_cpr, hw_cpr);
+        return -EINVAL;
+    }
 
     k_mutex_lock(&lock_, K_FOREVER);
     hw_cfg_ = cfg;
     recompute_angles_locked();
     const bool complete = state_.hw_configured;
     k_mutex_unlock(&lock_);
-
-    if (mismatch) {
-        LOG_WRN("Runtime encoder_cpr (%u) differs from hardware encoder CPR (%u)!",
-                cfg.encoder_cpr, hw_cpr);
-    }
 
     return complete ? 0 : -EAGAIN;
 }
@@ -227,38 +226,56 @@ bool SteeringPositionEstimator::is_configured() const {
     return ok;
 }
 
-bool SteeringPositionEstimator::update(bool allow_recal) {
+bool SteeringPositionEstimator::is_homed() const {
+    k_mutex_lock(&lock_, K_FOREVER);
+    const bool ok = state_.homed;
+    k_mutex_unlock(&lock_);
+    return ok;
+}
+
+EstimatorUpdateResult SteeringPositionEstimator::update(bool allow_recal) {
+    EstimatorUpdateResult res{};
+
     /* Perform hardware reads strictly outside the mutex critical section */
     bool hall_now = false;
     const bool hall_read_ok = hall_.is_ready() && (hall_.read(hall_now) == 0);
+    const bool hall_irq_edge = hall_read_ok && hall_.consume_rising_edge();
 
     uint32_t enc_raw = 0U;
     const bool enc_read_ok = encoder_.is_ready() && (encoder_.read_raw_count(enc_raw) == 0);
 
-    bool recalibrated = false;
+    res.encoder_fault = !enc_read_ok;
+    res.hall_fault    = !hall_read_ok;
+
     bool log_recal = false;
     bool log_ignored = false;
     int16_t logged_angle = 0;
     uint32_t logged_count = 0U;
 
     k_mutex_lock(&lock_, K_FOREVER);
-    if (state_.encoder_ready && enc_read_ok) {
+    state_.encoder_ready = enc_read_ok;
+    state_.hall_ready    = hall_read_ok;
+
+    if (enc_read_ok) {
         apply_encoder_sample_locked(enc_raw);
     }
 
-    if (state_.hall_ready && hall_read_ok) {
+    if (hall_read_ok) {
         state_.hall_active = hall_now;
     } else {
         hall_now = false;
         state_.hall_active = false;
     }
 
+    const bool rising_pass = hall_irq_edge || (hall_now && !prev_hall_);
+
     /*
-     * Core Hall + encoder zero-recalibration gate:
-     * Trigger once on each rising pass across the Hall sensor (hall == 1),
-     * and only when mechanical parameters are configured.
+     * Runtime Hall + encoder drift-recalibration gate:
+     * Only run automatic +-10.00 deg drift correction AFTER initial center homing
+     * (state_.homed == true) has been established via STEERING_ZERO_CENTER, so an
+     * off-center boot offset can never falsely zero on an outer shaft revolution.
      */
-    if (state_.hw_configured && hall_now && !prev_hall_) {
+    if (enc_read_ok && hall_read_ok && state_.hw_configured && state_.homed && rising_pass) {
         const int16_t tyre_angle = state_.wheel_angle_cdeg;
         logged_angle = tyre_angle;
 
@@ -266,11 +283,10 @@ bool SteeringPositionEstimator::update(bool allow_recal) {
             tyre_angle >= -kZeroToleranceCdeg &&
             tyre_angle <= kZeroToleranceCdeg) {
             state_.zero_offset_counts = state_.raw_counts;
-            state_.homed = true;
             recompute_angles_locked();
             state_.recal_count++;
             logged_count = state_.recal_count;
-            recalibrated = true;
+            res.recalibrated = true;
             log_recal = true;
         } else {
             state_.ignored_hall_count++;
@@ -290,19 +306,45 @@ bool SteeringPositionEstimator::update(bool allow_recal) {
                 logged_angle / 100, abs(logged_angle) % 100);
     }
 
-    return recalibrated;
+    return res;
+}
+
+int SteeringPositionEstimator::capture_raw_counts(int64_t &out_raw_counts) {
+    uint32_t enc_raw = 0U;
+    if (!encoder_.is_ready()) {
+        return -ENODEV;
+    }
+    const int rc = encoder_.read_raw_count(enc_raw);
+    if (rc != 0) {
+        return rc;
+    }
+
+    k_mutex_lock(&lock_, K_FOREVER);
+    apply_encoder_sample_locked(enc_raw);
+    out_raw_counts = state_.raw_counts;
+    k_mutex_unlock(&lock_);
+    return 0;
+}
+
+void SteeringPositionEstimator::apply_zero_offset(int64_t zero_counts) {
+    k_mutex_lock(&lock_, K_FOREVER);
+    state_.zero_offset_counts = zero_counts;
+    state_.homed = true;
+    recompute_angles_locked();
+    k_mutex_unlock(&lock_);
 }
 
 void SteeringPositionEstimator::set_zero_here() {
-    uint32_t enc_raw = 0U;
-    const bool enc_read_ok = encoder_.is_ready() && (encoder_.read_raw_count(enc_raw) == 0);
-
-    k_mutex_lock(&lock_, K_FOREVER);
-    if (state_.encoder_ready && enc_read_ok) {
-        apply_encoder_sample_locked(enc_raw);
+    int64_t cur_counts = 0;
+    if (capture_raw_counts(cur_counts) == 0) {
+        apply_zero_offset(cur_counts);
     }
-    state_.zero_offset_counts = state_.raw_counts;
-    state_.homed = true;
+}
+
+void SteeringPositionEstimator::clear_homing() {
+    k_mutex_lock(&lock_, K_FOREVER);
+    state_.zero_offset_counts = 0;
+    state_.homed = false;
     recompute_angles_locked();
     k_mutex_unlock(&lock_);
 }

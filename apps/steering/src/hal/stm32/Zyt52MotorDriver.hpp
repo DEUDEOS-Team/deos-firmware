@@ -5,10 +5,11 @@
 namespace steering::hal::stm32 {
 
 /**
- * @brief ZYT52 DC motor H-bridge PWM/DIR + ADC shunt/thermistor driver.
+ * @brief ZYT52 DC motor H-bridge PWM/DIR/EN + ADC shunt/thermistor driver.
  *
- * Replace or extend this file (and board overlay PWM/ADC nodes) when wiring the
- * final H-bridge pins or switching to a different steering motor power stage.
+ * Binds automatically to optional board-overlay Devicetree aliases `steering-pwm`,
+ * `steering-dir`, and `steering-en` when defined; otherwise runs in safe disarmed
+ * bench-simulation mode with an explicit boot warning.
  */
 class Zyt52MotorDriver final : public IMotorDriver {
 public:
@@ -19,6 +20,9 @@ public:
     void disable() override;
     uint16_t read_current_deci_a() override;
     int16_t read_temp_deci_c() override;
+
+private:
+    bool ready_{false};
 };
 
 } // namespace steering::hal::stm32

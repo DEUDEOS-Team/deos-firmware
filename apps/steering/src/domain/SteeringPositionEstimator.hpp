@@ -14,7 +14,8 @@ namespace steering::domain {
  * Depends strictly on IEncoderDriver and IHallSensor interfaces. Owns:
  *  - Multi-turn wrap-safe encoder accumulation (RAM-only, #22)
  *  - Dynamic SSOT mechanical scaling (CPR * gearbox_ratio * ratio_weight, #21/#25)
- *  - Rising-edge Hall zero-recalibration gated by +-10.00 deg tyre-angle tolerance
+ *  - Rising-edge (EXTI + polled) Hall zero-recalibration gated by homed + +-10.00 deg tolerance
+ *  - Runtime sensor read-health supervision and DRY_RUN-safe zeroing primitives
  *  - Thread-safe snapshots across main control loop and CAN RX threads (#24)
  */
 class SteeringPositionEstimator {
@@ -37,7 +38,9 @@ public:
 
     /**
      * @brief Validate and apply a complete or partial mechanical configuration in RAM.
-     * @return 0 if all 3 fields are valid and active, -EINVAL if out of range, -EAGAIN if incomplete.
+     *        Rejects any encoder_cpr that mismatches hardware CPR without mutating active state.
+     * @return 0 if all 3 fields are valid and active, -EINVAL if out of range or CPR mismatch,
+     *         -EAGAIN if valid so far but still incomplete.
      */
     int set_hw_config(const SteeringHwConfig &cfg, bool *out_cpr_mismatch);
 
@@ -57,15 +60,35 @@ public:
     bool is_configured() const;
 
     /**
-     * @brief Sample encoder & Hall sensor, update angles, and run tolerance-gated Hall zeroing.
-     * @return true if Hall zero-recalibration triggered on this tick.
+     * @brief True iff center-zero homing has been established during this power cycle.
      */
-    bool update(bool allow_recal);
+    bool is_homed() const;
+
+    /**
+     * @brief Sample encoder & Hall sensor, update angles, and run tolerance-gated Hall drift correction.
+     */
+    EstimatorUpdateResult update(bool allow_recal);
+
+    /**
+     * @brief Sample the latest accumulated raw encoder counts without mutating homing state (for DRY_RUN).
+     * @return 0 on success, negative errno on encoder read error.
+     */
+    int capture_raw_counts(int64_t &out_raw_counts);
+
+    /**
+     * @brief Commit an explicit RAM encoder count as the session zero reference (homed = true).
+     */
+    void apply_zero_offset(int64_t zero_counts);
 
     /**
      * @brief Capture current RAM encoder count as the session zero reference (homed = true).
      */
     void set_zero_here();
+
+    /**
+     * @brief Clear session-local homing in RAM (homed = false, zero_offset_counts = 0).
+     */
+    void clear_homing();
 
     /**
      * @brief Thread-safe snapshot of the latest sensor state.

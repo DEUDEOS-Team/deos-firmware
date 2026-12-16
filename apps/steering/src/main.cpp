@@ -6,8 +6,8 @@
  *
  * Hardware Swap Guide:
  *   To switch to a different encoder, Hall sensor, motor driver, status LED,
- *   or MCU board, add or replace the concrete driver in src/hal/<target>/
- *   and change ONLY the 5 driver declarations below. All domain estimation,
+ *   watchdog, or MCU board, add or replace the concrete driver in src/hal/<target>/
+ *   and change ONLY the 6 driver declarations below. All domain estimation,
  *   closed-loop PID/watchdog control, NVS parameter storage, and DEOS state
  *   logic remain completely untouched.
  */
@@ -20,6 +20,7 @@
 #include "hal/stm32/Stm32CanTransport.hpp"
 #include "hal/stm32/Stm32HallSensor.hpp"
 #include "hal/stm32/Stm32QdecEncoder.hpp"
+#include "hal/stm32/Stm32Watchdog.hpp"
 #include "hal/stm32/Zyt52MotorDriver.hpp"
 
 int main(void) {
@@ -29,6 +30,7 @@ int main(void) {
     static steering::hal::stm32::Zyt52MotorDriver  motor_hw;
     static steering::hal::stm32::NucleoStatusLeds  leds_hw;
     static steering::hal::stm32::Stm32CanTransport can_hw;
+    static steering::hal::stm32::Stm32Watchdog     watchdog_hw;
 
     /* 2. Hardware-independent domain & DEOS application modules */
     static steering::domain::SteeringPositionEstimator estimator(encoder_hw, hall_hw);
@@ -38,7 +40,8 @@ int main(void) {
                                                            controller,
                                                            param_store,
                                                            leds_hw,
-                                                           can_hw);
+                                                           can_hw,
+                                                           watchdog_hw);
 
     if (app.init() == 0) {
         app.run();

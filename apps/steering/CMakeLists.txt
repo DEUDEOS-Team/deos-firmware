@@ -19,6 +19,7 @@ target_sources(app PRIVATE
     src/hal/stm32/Zyt52MotorDriver.cpp
     src/hal/stm32/NucleoStatusLeds.cpp
     src/hal/stm32/Stm32CanTransport.cpp
+    src/hal/stm32/Stm32Watchdog.cpp
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c
     ../../lib/deos_core/src/deos_dispatch.c

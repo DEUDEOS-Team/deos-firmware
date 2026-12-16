@@ -10,13 +10,14 @@
 namespace steering::app {
 
 /**
- * @brief Ground Control parameter management & NVS persistence store (SRP / DIP).
+ * @brief Ground Control parameter management & non-blocking NVS persistence store (SRP / DIP).
  *
  * Owns:
- *  - DEOS CONFIG/REQUEST parameter handlers (0xE0..0xE3)
- *  - NVS persistence of mechanical constants ONLY (key 0x0220, schema v1; never zero_offset_counts, #22)
- *  - Runtime software endstops, PID gains, and safety thresholds (mutex-protected, #24)
- *  - DEOS_FAULT_INVALID_CONFIGURATION & CPR mismatch fault synchronization (#21/#25)
+ *  - DEOS CONFIG/REQUEST parameter handlers (0xE0..0xE3) with broadcast & OPERATOR ACL guards
+ *  - Asynchronous NVS persistence (k_work) of mechanical constants + PID/safety thresholds
+ *    (key 0x0220, schema v2 with v1 migration; never zero_offset_counts, #22)
+ *  - Strict payload-length and range validation (preventing watchdog disable or overflow)
+ *  - DEOS_FAULT_INVALID_CONFIGURATION & STEERING_FAULT_CPR_MISMATCH synchronization (#21/#25)
  */
 class SteeringParamStore {
 public:
@@ -28,7 +29,7 @@ public:
 
     /**
      * @brief Initialize NVS storage, clean legacy RAM-only keys (#22), and load
-     *        persisted GCS mechanical constants if present (otherwise raise INVALID_CONFIGURATION).
+     *        persisted GCS parameters (v2 or migrated v1; otherwise raise INVALID_CONFIGURATION).
      */
     void init();
 
@@ -43,8 +44,20 @@ public:
     void get_angle_limits(int16_t &out_min_cdeg, int16_t &out_max_cdeg) const;
 
 private:
-    static constexpr uint16_t kHwCfgNvsKey    = 0x0220U;
-    static constexpr uint8_t  kHwCfgSchemaVer = 1U;
+    enum class NvsOp : uint8_t {
+        NONE = 0,
+        SAVE,
+        RESTORE_DELETE,
+    };
+
+    static constexpr uint16_t kHwCfgNvsKey      = 0x0220U;
+    static constexpr uint16_t kHwCfgSchemaVerV1 = 1U;
+    static constexpr uint16_t kHwCfgSchemaVerV2 = 2U;
+
+    static bool is_broadcast_msg(const deos_message_t *msg);
+    static bool is_operator_source(deos_node_id_t source);
+    static bool is_config_write_allowed_in_state(deos_state_t state);
+    static bool is_runtime_cfg_valid(const domain::SteeringPersistedConfigV2 &cfg);
 
     static void put_f32_le(uint8_t *dst, float val);
     static float get_f32_le(const uint8_t *src);
@@ -53,12 +66,16 @@ private:
     static int set_parameter_cb(const deos_message_t *msg, void *user_data);
     static int save_parameters_cb(const deos_message_t *msg, void *user_data);
     static int restore_defaults_cb(const deos_message_t *msg, void *user_data);
+    static void nvs_work_handler(struct k_work *work);
 
     int handle_get_parameter(const deos_message_t *msg);
     int handle_set_parameter(const deos_message_t *msg);
     int handle_save_parameters(const deos_message_t *msg);
     int handle_restore_defaults(const deos_message_t *msg);
-    void update_config_fault_state(bool cpr_mismatch);
+    void execute_nvs_work();
+    void apply_runtime_cfg(const domain::SteeringPersistedConfigV2 &cfg);
+    void reset_runtime_defaults();
+    void sync_config_faults(bool cpr_mismatch);
 
     domain::SteeringPositionEstimator &estimator_;
     domain::SteeringController &controller_;
@@ -72,6 +89,17 @@ private:
     uint16_t deadband_cdeg_{domain::kDefaultDeadbandCdeg};
     uint16_t current_limit_deci_a_{domain::kDefaultCurrentLimDa};
     uint16_t cmd_timeout_ms_{domain::kDefaultCmdTimeoutMs};
+
+    struct NvsWorkContext {
+        struct k_work work;
+        SteeringParamStore *owner;
+    };
+
+    NvsWorkContext nvs_work_ctx_{{}, nullptr};
+    bool nvs_busy_{false};
+    NvsOp pending_nvs_op_{NvsOp::NONE};
+    deos_message_t pending_nvs_req_{};
+    domain::SteeringPersistedConfigV2 pending_nvs_cfg_{};
 };
 
 } // namespace steering::app
