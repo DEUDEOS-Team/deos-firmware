@@ -1,55 +1,137 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
 #include <deos/deos.h>
 #include <deos/deos_can.h>
+#include <deos/deos_fault.h>
+#include <deos/deos_state.h>
+#include <vehicle/safety_config.h>
 
 #include "bms_gateway.h"
 #include "config.h"
+#include "hardware_watchdog.hpp"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
+namespace {
+
+#if defined(CONFIG_SOC_SERIES_STM32H5X)
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_STM32H5;
+#elif defined(CONFIG_SOC_SERIES_STM32F4X)
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_STM32F4;
+#else
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_UNKNOWN;
+#endif
+
+constexpr uint32_t kGatewayServices =
+    (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_DIAGNOSTIC);
+constexpr uint32_t kBmsServices =
+    (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_BMS) |
+    (1U << DEOS_SERVICE_DIAGNOSTIC);
+
+HardwareWatchdog g_watchdog;
+BmsGateway g_gateway;
+
+} // namespace
+
 int main(void) {
-    LOG_INF("Starting BMS Gateway Application...");
-    
-    struct deos_config deos_cfg = {
-        .node_id = DEOS_NODE_BMS_GATEWAY,
-        .router_enabled = false, /* We are handling routing manually for Daly or via hosted nodes */
-        .hosted_nodes_enabled = true /* Act on behalf of BMS_MAIN and BMS_AUX */
-    };
-    
-    int err = deos_init(&deos_cfg);
-    if (err) {
-        LOG_ERR("DEOS Core Init failed: %d", err);
+    LOG_INF("BMS Gateway starting...");
+
+    /* 1. Hardware watchdog & boot reset-cause capture */
+    int err = g_watchdog.init();
+    if (err != 0) {
+        LOG_ERR("Hardware watchdog init failed: %d", err);
         return err;
     }
 
-    const struct device *can_dev = DEVICE_DT_GET(DEOS_CAN_NODE);
-    if (device_is_ready(can_dev)) {
-        err = deos_can_transport_init(can_dev);
-        if (err) {
-            LOG_ERR("CAN transport init failed: %d", err);
-            return err;
-        }
-    } else {
-        LOG_WRN("CAN device not ready!");
+    /* 2. Initialize DEOS Core (primary node 0x30 + hosted BMS nodes 0x20/0x21) */
+    struct deos_config cfg = {};
+    cfg.node_id = DEOS_NODE_BMS_GATEWAY;
+    cfg.router_enabled = false;
+    cfg.hosted_nodes_enabled = true;
+
+    err = deos_init(&cfg);
+    if (err != 0) {
+        LOG_ERR("deos_init failed: %d", err);
+        return err;
     }
 
-    /* Gateway arkasindaki BMS'leri lokal node olarak DEOS'a kaydet */
-    deos_register_local_node(DEOS_NODE_BMS_MAIN);
-    deos_register_local_node(DEOS_NODE_BMS_AUX);
-    
+    g_watchdog.reportBootResetCause();
+
+    /* 3. Register hosted BMS logical nodes BEFORE CAN-FD init so RX filters bind all 3 IDs */
+    err = deos_register_local_node(DEOS_NODE_BMS_MAIN);
+    if (err != 0) {
+        LOG_ERR("Failed to register BMS_MAIN: %d", err);
+        return err;
+    }
+    err = deos_register_local_node(DEOS_NODE_BMS_AUX);
+    if (err != 0) {
+        LOG_ERR("Failed to register BMS_AUX: %d", err);
+        return err;
+    }
+
+    /* 4. Node capability metadata (GET_NODE_INFO) */
+    deos_set_node_info_for_node(DEOS_NODE_BMS_GATEWAY, kBoardHwType,
+                                1, 0, 0, 0x424D5347U /* 'BMSG' */, kGatewayServices);
+    deos_set_node_info_for_node(DEOS_NODE_BMS_MAIN, kBoardHwType,
+                                1, 0, 0, 0x424D534DU /* 'BMSM' */, kBmsServices);
+    deos_set_node_info_for_node(DEOS_NODE_BMS_AUX, kBoardHwType,
+                                1, 0, 0, 0x424D5341U /* 'BMSA' */, kBmsServices);
+
+    /* 5. Vehicle SSOT SET_STATE / SAFE authority across all 3 local nodes */
+    deos_vehicle_configure_all_endpoint_state_sources();
+
+    /* 6. Phase 1 gateway init: validate Daly CAN and register DEOS handlers before start */
+    const struct device *deos_can_dev = DEVICE_DT_GET(DEOS_CAN_NODE);
+    if (!device_is_ready(deos_can_dev)) {
+        LOG_ERR("DEOS CAN-FD device is not ready");
+        return -ENODEV;
+    }
+
+    err = g_gateway.init(deos_can_dev);
+    if (err != 0) {
+        LOG_ERR("BMS gateway init failed: %d", err);
+        return err;
+    }
+
+    /* 7. Initialize DEOS CAN-FD transport & start DEOS core */
+    err = deos_can_transport_init(deos_can_dev);
+    if (err != 0) {
+        LOG_ERR("DEOS CAN-FD transport init failed: %d", err);
+        return err;
+    }
+
     err = deos_start();
-    if (err) {
-        LOG_ERR("DEOS Core Start failed: %d", err);
+    if (err != 0) {
+        LOG_ERR("deos_start failed: %d", err);
         return err;
     }
-    deos_can_transport_start();
 
-    err = run_bms_gateway();
-    if (err) {
-        LOG_ERR("BMS Gateway Logic failed to start: %d", err);
+    /* 8. Phase 2 gateway start: start Daly CAN & worker threads ONLY after DEOS is live */
+    err = g_gateway.start();
+    if (err != 0) {
+        LOG_ERR("BMS gateway start failed: %d", err);
         return err;
     }
-    
-    return 0;
+
+    /* 9. Gateway boot complete -> STANDBY + boot heartbeat (BMS_MAIN/AUX promote on first Daly RX) */
+    (void)deos_state_set_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
+    (void)deos_send_heartbeat_from_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
+
+    /* 10. Arm STM32 hardware IWDG right before entering supervisor loop */
+    const int wdt_rc = g_watchdog.start();
+    if (wdt_rc != 0) {
+        LOG_ERR("Hardware IWDG failed to start: %d", wdt_rc);
+        deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY,
+                                  DEOS_FAULT_WATCHDOG_INIT_FAILED,
+                                  DEOS_FAULT_SEVERITY_ERROR);
+    }
+
+    LOG_INF("BMS Gateway ready.");
+
+    while (1) {
+        g_gateway.supervise();
+        g_watchdog.feed();
+        k_msleep(BMS_MAIN_LOOP_PERIOD_MS);
+    }
 }

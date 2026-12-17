@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 7ef30e41739b1cf1789dce287c0e4e481031831c
+  firmware: f58060d5152ab50fbba1343476c45c15563cff3d
   docs: ef5a459ba90c1ea06c4c17b883b8a35d67bad536
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: 175a729943ad7341780038cfebaabfc37bfe851c
@@ -267,12 +267,14 @@ handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TR
 primary_node: BMS_GATEWAY_0x30
 hosted_nodes: [BMS_MAIN_0x20, BMS_AUX_0x21]
 router: false
-transport: CAN_FD
-external_bus: Daly BMS protocol
+transport: CAN_FD (fdcan1)
+external_bus: Daly Classic CAN 29-bit (fdcan2, 250 kbps) — cmds 0x90, 0x92, 0x95, 0x96, 0x98, 0x4D, 0x4F
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 language: C++17
+handlers: [BMS_GET_STATUS, BMS_GET_CELL_VOLTAGES, BMS_GET_TEMPERATURES, BMS_GET_BALANCING]
 ```
 
-Uses node-specific handlers and `deos_send_from_node` to represent each hosted BMS. Preserve independent requester/state tracking per BMS.
+Modular C++17 OOP gateway (`BmsGateway`, `BmsDevice`, `DalyParser`, `HardwareWatchdog`). Uses two-phase startup (`init()` before `deos_start()`, `start()` after `deos_can_transport_init()` + `deos_start()`) and `deos_send_from_node` with explicit little-endian wire packing (`deos_put_u16_le`/`deos_put_i16_le`) for each hosted BMS (`BMS_MAIN` 20S / `BMS_AUX` 7S). `BmsDevice` guards state under `k_mutex` while deferring all DEOS TX/fault/state calls outside the lock, enforces a 3 s boot grace period before `DEOS_FAULT_BMS_COMM_LOST`, raises edge-triggered Daly `0x98` faults (with automatic re-assertion if `CLEAR_FAULTS` clears a still-active physical fault/disconnect), and registers per-node `on_validate` state guards blocking `STANDBY`/`READY`/`ACTIVE` while the backing Daly BMS is offline or in a critical alarm. Dedicated 2048 B threads handle Daly RX, Daly polling, and 100 ms-paced list responses (`CELL_VOLTAGE`, `TEMPERATURE`, `BALANCING` with `0x00` end-of-list sentinel); `CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048` and non-blocking (`K_NO_WAIT`) on-demand Daly requests protect `can_rx`/`sysworkq` heartbeat timing. Monitors CAN Bus-Off via ISR-safe atomic flags (`DEOS_FAULT_GW_FD_BUS_OFF` / `DEOS_FAULT_GW_CAN_BUS_OFF`) and feeds STM32 IWDG (`500 ms`, gracefully degrades on boards without `watchdog0` alias).
 
 ### diagnosis_control_node
 

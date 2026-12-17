@@ -1,13 +1,20 @@
 cmake_minimum_required(VERSION 3.20.0)
 
+# Merge common app.overlay and board-specific overlay
+set(DTC_OVERLAY_FILE
+    "${CMAKE_CURRENT_LIST_DIR}/app.overlay"
+    "${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay"
+)
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(deos_bms_gateway)
 
-target_sources(app PRIVATE 
+target_sources(app PRIVATE
     src/main.cpp
+    src/bms_device.cpp
     src/bms_gateway.cpp
     src/daly_parser.cpp
-
+    src/hardware_watchdog.cpp
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c
     ../../lib/deos_core/src/deos_dispatch.c
@@ -24,6 +31,10 @@ target_sources(app PRIVATE
     ../../lib/deos_transport_can/src/deos_can_codec.c
 )
 
+zephyr_include_directories(../common/include)
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)
 zephyr_include_directories(../../lib/deos_transport_can/include)
+
+# Disable thread-safe statics for C++ to prevent __cxa_guard_* linker errors
+target_compile_options(app PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>)

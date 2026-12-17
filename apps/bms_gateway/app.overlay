@@ -1,18 +1,27 @@
-/* ANA UYGULAMA OVERLAY DOSYASI (app.overlay) */
+/*
+ * BMS Gateway uygulama overlay'i
+ *   fdcan1 -> DEOS omurgasi (CAN-FD)
+ *   fdcan2 -> Daly BMS'ler (Classic CAN)
+ */
 / {
-    aliases {
-        deos-can = &fdcan1;  /* DEOS Omurgasi icin (CAN-FD) */
-        daly-can = &fdcan2;  /* DALY BMS'ler icin (Classic CAN) */
-    };
+	chosen {
+		/* deos_transport_can kutuphanesi DEOS hattini bu isimle arar */
+		zephyr,can-primary = &fdcan1;
+	};
+
+	aliases {
+		deos-can = &fdcan1;
+		daly-can = &fdcan2;
+	};
 };
 
 &fdcan1 {
-    status = "okay";
-    bus-speed = <500000>;
-    bus-speed-data = <2000000>;
+	status = "okay";
+	bitrate = <500000>;
+	bitrate-data = <2000000>;
 };
 
 &fdcan2 {
-    status = "okay";
-    bus-speed = <250000>;
+	status = "okay";
+	bitrate = <250000>; /* Daly fabrika ayari */
 };
