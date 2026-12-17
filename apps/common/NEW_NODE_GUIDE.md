@@ -50,7 +50,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
    /* Çoklu hosted düğümlü kartlarda (örn. bms_gateway): */
    deos_vehicle_configure_all_endpoint_state_sources();
    ```
-   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `TEXTUAL` allowlist'te unutulursa `GLOBAL_BROADCAST SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
+   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
 6. **Durum callback'leri (`deos_state_set_callbacks`):**
    - `on_change`: `SAFE`, `FAULT`, `STANDBY` veya `CALIBRATING` durumuna geçildiğinde **aktüatör/motor/PWM çıkışını ağ paketinden ÖNCE derhal keser** (fail-safe).
    - `on_validate` (opsiyonel): düğüme özel geçiş ön koşulları (ör. kalibrasyon/donanım hazırlığı).

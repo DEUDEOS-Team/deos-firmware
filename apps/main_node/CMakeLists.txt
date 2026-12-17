@@ -27,6 +27,7 @@ target_sources(app PRIVATE
     src/calibration/CalibrationManager.cpp
     src/transport/TransportManager.cpp
     src/transport/EthUdpTransport.cpp
+    src/transport/UsbCdcTransport.cpp
     src/transport/uart_lora.cpp
     ../../lib/deos_core/src/deos_core.c
     ../../lib/deos_core/src/deos_send.c

@@ -245,18 +245,12 @@ inline constexpr int64_t kAutonomyReadyTimeoutMs = 1500;
  * ========================================================================= */
 
 /**
- * @brief Raspberry Pi (ROS 2 Bridge ve Textual TUI) sabit IPv4 adresi.
+ * @brief Raspberry Pi (ROS 2 Bridge) sabit IPv4 adresi.
  *
- * Main Node'un statik IP'si prj.conf icinde tanimlidir. Her iki UDP kanali da
- * (Textual + ROS Bridge) bu hedefe bagli (connected) UDP soketi uzerinden
- * frame gonderir.
+ * Main Node'un statik IP'si prj.conf icinde tanimlidir. ROS Bridge UDP kanali
+ * bu hedefe bagli (connected) UDP soketi uzerinden frame gonderir.
  */
 inline constexpr const char *kRpiPeerIpv4 = "192.168.1.20";
-
-/**
- * @brief Textual TUI / yer kontrol haberlesmesi icin UDP port numarasi.
- */
-inline constexpr uint16_t kTextualUdpPort = 5000U;
 
 /**
  * @brief ROS 2 otonomi koprusu (deos-ros2-bridge) icin UDP port numarasi.
