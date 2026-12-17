@@ -113,6 +113,9 @@
       <button type="button" class="tab" role="tab" aria-selected="false" data-view="faults">
         Faults <span class="tab-badge" id="badge-faults">0</span>
       </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-view="subscriptions">
+        Subscriptions <span class="tab-badge" id="badge-subs">0</span>
+      </button>
     </nav>
 
     <!-- Main Workspace -->
@@ -138,7 +141,11 @@
           <article class="tele-card" id="card-bms">
             <header class="tele-head">
               <h3>BMS Pack</h3>
-              <span class="badge badge-muted" id="bms-source">NO DATA</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="bms" title="One-shot GET_STATUS poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="bms" title="Toggle BMS STATUS subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="bms-source">NO DATA</span>
+              </div>
             </header>
             <div class="tele-hero">
               <div>
@@ -169,7 +176,11 @@
           <article class="tele-card" id="card-traction">
             <header class="tele-head">
               <h3>Traction</h3>
-              <span class="badge badge-muted" id="trac-gear">NO DATA</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="traction" title="One-shot GET_STATUS poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="traction" title="Toggle Traction STATUS subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="trac-gear">NO DATA</span>
+              </div>
             </header>
             <div class="tele-hero">
               <div>
@@ -191,7 +202,11 @@
           <article class="tele-card" id="card-steering">
             <header class="tele-head">
               <h3>Steering</h3>
-              <span class="badge badge-muted" id="steer-track">NO DATA</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="steering" title="One-shot GET_STATUS poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="steering" title="Toggle Steering STATUS subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="steer-track">NO DATA</span>
+              </div>
             </header>
             <div class="tele-hero">
               <div>
@@ -221,7 +236,11 @@
           <article class="tele-card" id="card-brake">
             <header class="tele-head">
               <h3>Brake</h3>
-              <span class="badge badge-muted" id="brake-state">NO DATA</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="brake" title="One-shot GET_STATUS poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="brake" title="Toggle Brake STATUS subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="brake-state">NO DATA</span>
+              </div>
             </header>
             <div class="tele-hero">
               <div>
@@ -243,7 +262,11 @@
           <article class="tele-card" id="card-imu">
             <header class="tele-head">
               <h3>IMU / Sensors</h3>
-              <span class="badge badge-muted" id="imu-badge">NO DATA</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="imu" title="One-shot IMU_DATA poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="imu" title="Toggle IMU_DATA subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="imu-badge">NO DATA</span>
+              </div>
             </header>
             <dl class="kv-stack">
               <div>
@@ -265,7 +288,11 @@
           <article class="tele-card" id="card-misc">
             <header class="tele-head">
               <h3>Lighting &amp; Calibration</h3>
-              <span class="badge badge-muted" id="cal-badge">IDLE</span>
+              <div class="tele-head-actions">
+                <button type="button" class="btn btn-ghost btn-mini card-refresh" data-sub="lighting" title="One-shot Lighting GET_STATUS poll" disabled>Refresh</button>
+                <button type="button" class="btn btn-ghost btn-mini card-sub" data-sub="lighting" title="Toggle Lighting STATUS subscription" disabled>Sub</button>
+                <span class="badge badge-muted" id="cal-badge">IDLE</span>
+              </div>
             </header>
             <div class="lights-row" id="lights-row">
               <div class="light-pill" id="light-head">Headlight</div>
@@ -362,6 +389,96 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- VIEW 4: SUBSCRIPTIONS -->
+      <section class="view" id="view-subscriptions" role="tabpanel" hidden>
+        <div class="subs-split">
+          <article class="tele-card sub-card">
+            <header class="tele-head">
+              <h3>Open Subscription (0x0A)</h3>
+              <span class="badge badge-muted" id="sub-tx-badge">DISCONNECTED</span>
+            </header>
+            <div class="sub-form">
+              <label class="sub-field">
+                <span class="field-label">Target Node</span>
+                <select id="sub-node">
+                  <option value="3">0x03 - MAIN_STM32</option>
+                  <option value="16">0x10 - TRACTION</option>
+                  <option value="17">0x11 - STEERING</option>
+                  <option value="18">0x12 - BRAKE</option>
+                  <option value="19" selected>0x13 - IMU</option>
+                  <option value="32">0x20 - BMS_MAIN</option>
+                  <option value="33">0x21 - BMS_AUX</option>
+                  <option value="48">0x30 - BMS_GATEWAY</option>
+                </select>
+              </label>
+
+              <div class="sub-row">
+                <label class="sub-field">
+                  <span class="field-label">Target Service</span>
+                  <select id="sub-service">
+                    <option value="0">0x00 - SYSTEM</option>
+                    <option value="1">0x01 - TRACTION</option>
+                    <option value="2">0x02 - STEERING</option>
+                    <option value="3">0x03 - BRAKE</option>
+                    <option value="4">0x04 - BMS</option>
+                    <option value="7" selected>0x07 - SENSORS</option>
+                    <option value="8">0x08 - LIGHTING</option>
+                  </select>
+                </label>
+
+                <label class="sub-field">
+                  <span class="field-label">Target Command</span>
+                  <select id="sub-command"></select>
+                </label>
+              </div>
+
+              <div class="sub-row">
+                <label class="sub-field">
+                  <span class="field-label">Interval (ms)</span>
+                  <input type="number" id="sub-interval" class="search-input" value="100" min="1" max="65535">
+                </label>
+
+                <label class="sub-field">
+                  <span class="field-label">Lease TTL (s, 0 = &infin;)</span>
+                  <input type="number" id="sub-ttl" class="search-input" value="0" min="0" max="65535">
+                </label>
+              </div>
+
+              <div class="preset-row" role="group" aria-label="Interval presets">
+                <button type="button" class="btn btn-ghost sub-preset" data-ms="50">50 ms</button>
+                <button type="button" class="btn btn-ghost sub-preset" data-ms="100">100 ms</button>
+                <button type="button" class="btn btn-ghost sub-preset" data-ms="500">500 ms</button>
+                <button type="button" class="btn btn-ghost sub-preset" data-ms="1000">1000 ms</button>
+                <button type="button" class="btn btn-ghost sub-preset" data-ms="65535">0xFFFF On-Change</button>
+              </div>
+
+              <button type="button" class="btn btn-primary" id="btn-sub-send" disabled>Send Subscribe (0x0A)</button>
+              <p class="muted-text sub-status" id="sub-status">Connect Serial to send SUBSCRIBE / UNSUBSCRIBE requests as DIAG_TOOL (0xF0).</p>
+            </div>
+          </article>
+
+          <div class="table-wrap faults-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Node</th>
+                  <th>Service</th>
+                  <th>Command</th>
+                  <th>Interval</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="subs-tbody">
+                <tr>
+                  <td colspan="6" class="empty-cell">No active subscriptions opened from this UI.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
     </main>

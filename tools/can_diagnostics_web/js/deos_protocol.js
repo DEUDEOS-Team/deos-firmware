@@ -429,6 +429,28 @@ export function encodeUniversalFrame(msg) {
 }
 
 /**
+ * Encode SYSTEM/SUBSCRIBE (0x0A) request payload (6 bytes LE):
+ * [target_service: u8][target_command: u8][interval_ms: u16 LE][lease_ttl_s: u16 LE]
+ */
+export function encodeSubscribePayload({ targetService, targetCommand, intervalMs, leaseTtlS = 0 }) {
+  const buf = new ArrayBuffer(6);
+  const dv = new DataView(buf);
+  dv.setUint8(0, targetService & 0xFF);
+  dv.setUint8(1, targetCommand & 0xFF);
+  dv.setUint16(2, intervalMs & 0xFFFF, true);
+  dv.setUint16(4, leaseTtlS & 0xFFFF, true);
+  return new Uint8Array(buf);
+}
+
+/**
+ * Encode SYSTEM/UNSUBSCRIBE (0x0B) request payload (2 bytes):
+ * [target_service: u8][target_command: u8]
+ */
+export function encodeUnsubscribePayload({ targetService, targetCommand }) {
+  return new Uint8Array([targetService & 0xFF, targetCommand & 0xFF]);
+}
+
+/**
  * Wrap a Universal Frame (or ACK payload) in the DEOS Linker / STM32 bridge L2 envelope:
  * [0xAA][0x55][Flag: 1B][Length: 1B][Payload: Length B][crc_lo][crc_hi]
  * where crc = crc16_itu_t(0xFFFF, [Flag, Length, Payload], 2 + Length) (little-endian).
@@ -540,6 +562,64 @@ export function decodePayload(msg) {
     }
     if (command === 0x08 || command === 0x09) {
       return { kind: 'pingpong', summary: command === 0x08 ? 'Ping request' : 'Pong reply', fields: {} };
+    }
+    if (command === 0x0A) {
+      if (messageClass === 0x5 && payloadLen >= 5) {
+        const resultCode = dv.getUint8(0);
+        const result = RESULT_CODES[resultCode] ?? hex(resultCode);
+        const targetService = dv.getUint8(1);
+        const targetCommand = dv.getUint8(2);
+        const actualIntervalMs = dv.getUint16(3, true);
+        const svc = serviceName(targetService);
+        const cmd = commandName(targetService, targetCommand);
+        return {
+          kind: 'subscribe_resp',
+          summary: `${result} ${svc}/${cmd} @ ${actualIntervalMs === 0xFFFF ? 'On-Change' : `${actualIntervalMs} ms`}`,
+          fields: {
+            result,
+            target_service: `${svc} (${hex(targetService)})`,
+            target_command: `${cmd} (${hex(targetCommand)})`,
+            actual_interval: actualIntervalMs === 0xFFFF ? '0xFFFF (On-Change)' : `${actualIntervalMs} ms`,
+          },
+          rawValues: { resultCode, result, targetService, targetCommand, actualIntervalMs },
+        };
+      }
+      if (payloadLen >= 6) {
+        const targetService = dv.getUint8(0);
+        const targetCommand = dv.getUint8(1);
+        const intervalMs = dv.getUint16(2, true);
+        const leaseTtlS = dv.getUint16(4, true);
+        const svc = serviceName(targetService);
+        const cmd = commandName(targetService, targetCommand);
+        return {
+          kind: 'subscribe_req',
+          summary: `Sub ${svc}/${cmd} @ ${intervalMs === 0xFFFF ? 'On-Change' : `${intervalMs} ms`} (TTL ${leaseTtlS}s)`,
+          fields: {
+            target_service: `${svc} (${hex(targetService)})`,
+            target_command: `${cmd} (${hex(targetCommand)})`,
+            interval: intervalMs === 0xFFFF ? '0xFFFF (On-Change)' : `${intervalMs} ms`,
+            lease_ttl: leaseTtlS === 0 ? 'Infinite (0s)' : `${leaseTtlS} s`,
+          },
+        };
+      }
+    }
+    if (command === 0x0B) {
+      if (messageClass === 0x5 && payloadLen >= 1) {
+        const resultCode = dv.getUint8(0);
+        const result = RESULT_CODES[resultCode] ?? hex(resultCode);
+        return { kind: 'unsubscribe_resp', summary: `Unsubscribe: ${result}`, fields: { result } };
+      }
+      if (payloadLen >= 2) {
+        const targetService = dv.getUint8(0);
+        const targetCommand = dv.getUint8(1);
+        const svc = serviceName(targetService);
+        const cmd = commandName(targetService, targetCommand);
+        return {
+          kind: 'unsubscribe_req',
+          summary: `Unsub ${svc}/${cmd}`,
+          fields: { target_service: `${svc} (${hex(targetService)})`, target_command: `${cmd} (${hex(targetCommand)})` },
+        };
+      }
     }
   }
 

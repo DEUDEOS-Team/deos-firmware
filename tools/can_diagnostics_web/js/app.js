@@ -8,7 +8,11 @@
  */
 
 import {
+  BRIDGE_FLAG_ACK_REQ,
+  BRIDGE_FLAG_NONE,
   CLASSES,
+  COMMANDS,
+  DEOS_PROTOCOL_VERSION,
   NODES,
   SERVICES,
   UartFrameParser,
@@ -16,11 +20,15 @@ import {
   className,
   commandName,
   decodeUniversalFrame,
+  encodeSubscribePayload,
+  encodeUniversalFrame,
+  encodeUnsubscribePayload,
   hex,
   nodeName,
   priorityInfo,
   serviceName,
   stateName,
+  wrapUartFrame,
 } from './deos_protocol.js?v=3';
 import { DeosBusSimulator } from './simulator.js?v=3';
 import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=3';
@@ -35,6 +43,7 @@ const state = {
   mode: 'disconnected', // 'disconnected' | 'serial' | 'demo'
   paused: false,
   nextId: 1,
+  txSeq: 0,
   totalFrames: 0,
   crcErrors: 0,
   fpsTimestamps: [],
@@ -42,6 +51,7 @@ const state = {
   pendingRows: [],
   selectedPacketId: null,
   faults: [],
+  subscriptions: [],
   nodes: new Map(), // nodeId -> { id, stateCode, count, lastSeen }
   telemetry: {
     bms: null,
@@ -58,6 +68,7 @@ const state = {
     telemetry: false,
     tableRebuild: false,
     faults: false,
+    subs: false,
   },
   filters: {
     node: '',
@@ -115,6 +126,17 @@ const els = {
   kpiCrc: $('kpi-crc'),
   badgeSniffer: $('badge-sniffer'),
   badgeFaults: $('badge-faults'),
+  badgeSubs: $('badge-subs'),
+
+  subTxBadge: $('sub-tx-badge'),
+  subNode: $('sub-node'),
+  subService: $('sub-service'),
+  subCommand: $('sub-command'),
+  subInterval: $('sub-interval'),
+  subTtl: $('sub-ttl'),
+  btnSubSend: $('btn-sub-send'),
+  subStatus: $('sub-status'),
+  subsTbody: $('subs-tbody'),
 
   nodeGrid: $('node-grid'),
   snifferScroll: $('sniffer-scroll'),
@@ -277,6 +299,30 @@ function handleFramedPacket(frameEvt) {
         if (state.faults.length > MAX_FAULTS) state.faults.pop();
         state.dirty.faults = true;
         break;
+      case 'subscribe_resp': {
+        const rv = dec.rawValues;
+        if (rv) {
+          if (rv.resultCode === 0) {
+            const existing = state.subscriptions.find(
+              (s) => s.node === msg.source && s.service === rv.targetService && s.command === rv.targetCommand,
+            );
+            if (existing) {
+              existing.interval = rv.actualIntervalMs;
+            } else {
+              state.subscriptions.push({
+                node: msg.source,
+                service: rv.targetService,
+                command: rv.targetCommand,
+                interval: rv.actualIntervalMs,
+              });
+            }
+            state.dirty.subs = true;
+          }
+          const intervalLabel = rv.actualIntervalMs === 0xFFFF ? '0xFFFF (On-Change)' : `${rv.actualIntervalMs} ms`;
+          els.subStatus.textContent = `SUBSCRIBE response from ${record.srcName}: ${rv.result} (${intervalLabel})`;
+        }
+        break;
+      }
     }
   }
 
@@ -332,6 +378,10 @@ function renderFrame() {
   if (state.dirty.faults) {
     renderFaults();
     state.dirty.faults = false;
+  }
+  if (state.dirty.subs) {
+    renderSubscriptions();
+    state.dirty.subs = false;
   }
   if (state.dirty.tableRebuild) {
     rebuildSnifferTable();
@@ -629,6 +679,223 @@ function renderFaults() {
   els.faultsTbody.append(frag);
 }
 
+/* ---------------- Subscriptions & Web Serial TX ---------------- */
+const PREFERRED_SUB_CMD = {
+  0x00: 0x07, // SYSTEM -> HEARTBEAT
+  0x01: 0x02, // TRACTION -> GET_STATUS
+  0x02: 0x02, // STEERING -> GET_STATUS
+  0x03: 0x02, // BRAKE -> GET_STATUS
+  0x04: 0x02, // BMS -> STATUS
+  0x05: 0x03, // CALIBRATION -> CAL_GET_STATUS
+  0x07: 0x01, // SENSORS -> IMU_DATA
+  0x08: 0x04, // LIGHTING -> STATUS
+};
+
+const CARD_TARGETS = {
+  bms:      { node: 0x20, service: 0x04, pollCmd: 0x01, subCmd: 0x02 }, // BMS_MAIN -> GET_STATUS / STATUS
+  traction: { node: 0x10, service: 0x01, pollCmd: 0x02, subCmd: 0x02 }, // TRACTION -> GET_STATUS
+  steering: { node: 0x11, service: 0x02, pollCmd: 0x02, subCmd: 0x02 }, // STEERING -> GET_STATUS
+  brake:    { node: 0x12, service: 0x03, pollCmd: 0x02, subCmd: 0x02 }, // BRAKE -> GET_STATUS
+  imu:      { node: 0x13, service: 0x07, pollCmd: 0x01, subCmd: 0x01 }, // IMU -> IMU_DATA
+  lighting: { node: 0x03, service: 0x08, pollCmd: 0x03, subCmd: 0x04 }, // MAIN_STM32 -> GET_STATUS / STATUS
+};
+
+function populateSubCommandOptions() {
+  const svcId = Number(els.subService.value);
+  const cmds = COMMANDS[svcId] || {};
+  els.subCommand.textContent = '';
+  for (const [cid, cname] of Object.entries(cmds)) {
+    const opt = document.createElement('option');
+    opt.value = cid;
+    opt.textContent = `${hex(Number(cid))} - ${cname}`;
+    els.subCommand.append(opt);
+  }
+  const preferred = PREFERRED_SUB_CMD[svcId];
+  if (preferred !== undefined && cmds[preferred] !== undefined) {
+    els.subCommand.value = String(preferred);
+  }
+}
+
+function syncCardSubButtons() {
+  document.querySelectorAll('.card-sub').forEach((btn) => {
+    const cfg = CARD_TARGETS[btn.dataset.sub];
+    if (!cfg) return;
+    const active = state.subscriptions.some(
+      (s) => s.node === cfg.node && s.service === cfg.service && s.command === cfg.subCmd,
+    );
+    btn.textContent = active ? 'Unsub' : 'Sub';
+    btn.classList.toggle('is-active', active);
+  });
+}
+
+function renderSubscriptions() {
+  els.badgeSubs.textContent = String(state.subscriptions.length);
+  syncCardSubButtons();
+  els.subsTbody.textContent = '';
+  if (state.subscriptions.length === 0) {
+    const tr = el('tr');
+    const td = el('td', 'empty-cell', 'No active subscriptions opened from this UI.');
+    td.colSpan = 6;
+    tr.append(td);
+    els.subsTbody.append(tr);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  state.subscriptions.forEach((sub, idx) => {
+    const tr = el('tr');
+    const intervalText = sub.interval === 0xFFFF ? 'On-Change (0xFFFF)' : `${sub.interval} ms`;
+    const tdStatus = el('td');
+    tdStatus.append(el('span', 'badge badge-ok', 'ACTIVE'));
+    const tdAct = el('td');
+    const btn = el('button', 'btn btn-ghost', 'Unsubscribe');
+    btn.type = 'button';
+    btn.addEventListener('click', () => sendUnsubscribe(idx));
+    tdAct.append(btn);
+
+    tr.append(
+      el('td', 'mono', `${nodeName(sub.node)} (${hex(sub.node)})`),
+      el('td', 'mono', `${serviceName(sub.service)} (${hex(sub.service)})`),
+      el('td', 'mono', `${commandName(sub.service, sub.command)} (${hex(sub.command)})`),
+      el('td', 'mono', intervalText),
+      tdStatus,
+      tdAct,
+    );
+    frag.append(tr);
+  });
+  els.subsTbody.append(frag);
+}
+
+async function sendDeosFrame({
+  destination,
+  service,
+  command,
+  messageClass = 0x4, // REQUEST
+  priority = 4,       // CONFIG
+  payload = new Uint8Array(0),
+  ack = true,
+}) {
+  if (state.mode !== 'serial' || !state.serial.port?.writable) {
+    throw new Error('Serial port is not connected');
+  }
+  state.txSeq = (state.txSeq + 1) & 0xFF;
+  const uf = encodeUniversalFrame({
+    destination,
+    source: 0xF0, // DEOS_NODE_DIAG_TOOL
+    priority,
+    version: DEOS_PROTOCOL_VERSION,
+    messageClass,
+    service,
+    command,
+    sequence: state.txSeq,
+    payload,
+  });
+  const crcVariant = els.crcSelect.value === 'zephyr' ? 'zephyr' : 'ccitt-false';
+  const wire = wrapUartFrame(uf, crcVariant, ack ? BRIDGE_FLAG_ACK_REQ : BRIDGE_FLAG_NONE);
+  const writer = state.serial.port.writable.getWriter();
+  try {
+    await writer.write(wire);
+  } finally {
+    writer.releaseLock();
+  }
+}
+
+async function pollCardTarget(key) {
+  const cfg = CARD_TARGETS[key];
+  if (!cfg) return;
+  try {
+    await sendDeosFrame({
+      destination: cfg.node,
+      service: cfg.service,
+      command: cfg.pollCmd,
+      messageClass: 0x4, // REQUEST
+      priority: 3,       // STATUS
+      ack: true,
+    });
+    els.subStatus.textContent = `Polled ${nodeName(cfg.node)} (${serviceName(cfg.service)}/${commandName(cfg.service, cfg.pollCmd)})`;
+  } catch (err) {
+    els.subStatus.textContent = `Poll failed: ${err.message || err}`;
+  }
+}
+
+async function toggleCardSubscription(key) {
+  const cfg = CARD_TARGETS[key];
+  if (!cfg) return;
+  const existingIdx = state.subscriptions.findIndex(
+    (s) => s.node === cfg.node && s.service === cfg.service && s.command === cfg.subCmd,
+  );
+  if (existingIdx !== -1) {
+    await sendUnsubscribe(existingIdx);
+    return;
+  }
+
+  const intervalMs = Math.max(1, Math.min(65535, Number(els.subInterval.value) || 100));
+  const leaseTtlS = Math.max(0, Math.min(65535, Number(els.subTtl.value) || 0));
+  try {
+    const payload = encodeSubscribePayload({
+      targetService: cfg.service,
+      targetCommand: cfg.subCmd,
+      intervalMs,
+      leaseTtlS,
+    });
+    await sendDeosFrame({
+      destination: cfg.node,
+      service: 0x00, // SYSTEM
+      command: 0x0A, // SUBSCRIBE
+      payload,
+      ack: true,
+    });
+    els.subStatus.textContent = `Sent SUBSCRIBE -> ${nodeName(cfg.node)} (${serviceName(cfg.service)}/${commandName(cfg.service, cfg.subCmd)} @ ${intervalMs === 0xFFFF ? 'On-Change' : `${intervalMs} ms`})`;
+  } catch (err) {
+    els.subStatus.textContent = `TX failed: ${err.message || err}`;
+  }
+}
+
+async function sendSubscribe() {
+  const destination = Number(els.subNode.value);
+  const targetService = Number(els.subService.value);
+  const targetCommand = Number(els.subCommand.value);
+  const intervalMs = Math.max(1, Math.min(65535, Number(els.subInterval.value) || 100));
+  const leaseTtlS = Math.max(0, Math.min(65535, Number(els.subTtl.value) || 0));
+
+  try {
+    const payload = encodeSubscribePayload({ targetService, targetCommand, intervalMs, leaseTtlS });
+    await sendDeosFrame({
+      destination,
+      service: 0x00, // SYSTEM
+      command: 0x0A, // SUBSCRIBE
+      payload,
+      ack: true,
+    });
+    els.subStatus.textContent = `Sent SUBSCRIBE -> ${nodeName(destination)} (${serviceName(targetService)}/${commandName(targetService, targetCommand)} @ ${intervalMs === 0xFFFF ? 'On-Change' : `${intervalMs} ms`})`;
+  } catch (err) {
+    els.subStatus.textContent = `TX failed: ${err.message || err}`;
+  }
+}
+
+async function sendUnsubscribe(idx) {
+  const sub = state.subscriptions[idx];
+  if (!sub) return;
+  try {
+    const payload = encodeUnsubscribePayload({
+      targetService: sub.service,
+      targetCommand: sub.command,
+    });
+    await sendDeosFrame({
+      destination: sub.node,
+      service: 0x00, // SYSTEM
+      command: 0x0B, // UNSUBSCRIBE
+      payload,
+      ack: true,
+    });
+    state.subscriptions.splice(idx, 1);
+    renderSubscriptions();
+    els.subStatus.textContent = `Sent UNSUBSCRIBE -> ${nodeName(sub.node)} (${serviceName(sub.service)}/${commandName(sub.service, sub.command)})`;
+  } catch (err) {
+    els.subStatus.textContent = `TX failed: ${err.message || err}`;
+  }
+}
+
 /* ---------------- Connection & Controls ---------------- */
 function updateConnectionUi() {
   const isLive = state.mode !== 'disconnected';
@@ -654,6 +921,11 @@ function updateConnectionUi() {
   els.btnDemo.textContent = state.mode === 'demo' ? 'Stop Demo' : 'Demo Bus';
   els.btnDemo.classList.toggle('is-active', state.mode === 'demo');
   els.baudSelect.disabled = state.mode === 'serial';
+  els.btnSubSend.disabled = state.mode !== 'serial';
+  document.querySelectorAll('.card-refresh, .card-sub').forEach((btn) => {
+    btn.disabled = state.mode !== 'serial';
+  });
+  setBadge(els.subTxBadge, state.mode === 'serial' ? 'SERIAL READY' : 'DISCONNECTED', state.mode === 'serial' ? 'ok' : 'muted');
 }
 
 async function disconnectSerial() {
@@ -733,6 +1005,7 @@ function clearAll() {
   state.packets.length = 0;
   state.pendingRows.length = 0;
   state.faults.length = 0;
+  state.subscriptions.length = 0;
   state.nodes.clear();
   for (const key of Object.keys(state.telemetry)) {
     state.telemetry[key] = null;
@@ -741,6 +1014,7 @@ function clearAll() {
   state.dirty.kpis = true;
   state.dirty.nodes = true;
   state.dirty.faults = true;
+  state.dirty.subs = true;
   state.dirty.tableRebuild = true;
   scheduleRender();
 }
@@ -963,6 +1237,21 @@ function bindEvents() {
     parser.crcMode = els.crcSelect.value;
   });
 
+  // Subscriptions & Card Refresh/Sub actions
+  els.subService.addEventListener('change', populateSubCommandOptions);
+  els.btnSubSend.addEventListener('click', sendSubscribe);
+  document.querySelectorAll('.sub-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      els.subInterval.value = btn.dataset.ms;
+    });
+  });
+  document.querySelectorAll('.card-refresh').forEach((btn) => {
+    btn.addEventListener('click', () => pollCardTarget(btn.dataset.sub));
+  });
+  document.querySelectorAll('.card-sub').forEach((btn) => {
+    btn.addEventListener('click', () => toggleCardSubscription(btn.dataset.sub));
+  });
+
   // Tabs
   document.querySelectorAll('.tab').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
@@ -1029,5 +1318,7 @@ if (!('serial' in navigator)) {
   els.serialWarn.hidden = false;
 }
 populateFilterSelects();
+populateSubCommandOptions();
+renderSubscriptions();
 bindEvents();
 updateConnectionUi();

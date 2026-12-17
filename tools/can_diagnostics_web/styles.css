@@ -493,6 +493,21 @@ select option {
   font-size: 14px;
   font-weight: 700;
 }
+.tele-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-mini {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.btn-mini.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
 
 .tele-hero {
   display: flex;
@@ -912,4 +927,63 @@ select option {
 }
 .kv-dialog dd {
   margin: 2px 0 0;
+}
+
+/* Subscriptions View */
+.subs-split {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .subs-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sub-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sub-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.sub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sub-field select,
+.sub-field input {
+  width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-row .btn {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.sub-status {
+  margin: 0;
+  font-size: 12px;
 }

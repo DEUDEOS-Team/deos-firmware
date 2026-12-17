@@ -17,10 +17,6 @@
 LOG_MODULE_REGISTER(diagnosis_active_node, LOG_LEVEL_INF);
 
 #define DIAG_LOCAL_NODE_ID           DEOS_NODE_DIAG_TOOL
-#define IMU_SUB_INTERVAL_MS          100U   /* 10 Hz (set 20U for 50 Hz) */
-#define IMU_SUB_LEASE_TTL_S          10U    /* Auto-expires if diag node disconnects */
-#define IMU_SUB_INITIAL_DELAY_MS     500U
-#define IMU_SUB_RENEW_PERIOD_MS      5000U  /* Renew at half-TTL for seamless recovery */
 #define FAULT_SWEEP_STEP_DELAY_MS    150U   /* Stagger unicast GET_FAULTS across nodes */
 
 #define CAN_RX_QUEUE_SIZE            32
@@ -49,7 +45,6 @@ static atomic_t local_tx_seq = ATOMIC_INIT(0);
 
 static const struct device *can_dev;
 static const struct device *uart_bridge;
-static struct k_work_delayable imu_sub_work;
 static struct k_work_delayable fault_sweep_work;
 static K_MUTEX_DEFINE(fault_sweep_lock);
 
@@ -224,40 +219,6 @@ static int send_deos_message_can(const deos_message_t *msg)
     }
 
     return 0;
-}
-
-static void imu_subscribe_work_handler(struct k_work *work)
-{
-    ARG_UNUSED(work);
-
-    deos_message_t sub_msg;
-    memset(&sub_msg, 0, sizeof(sub_msg));
-    sub_msg.priority = DEOS_PRIO_CONFIG;
-    sub_msg.message_class = DEOS_CLASS_REQUEST;
-    sub_msg.service = DEOS_SERVICE_SYSTEM;
-    sub_msg.destination = DEOS_NODE_IMU;
-    sub_msg.source = DIAG_LOCAL_NODE_ID;
-    sub_msg.version = DEOS_PROTOCOL_VERSION;
-    sub_msg.sequence = (uint8_t)(atomic_inc(&local_tx_seq) & 0xFF);
-    sub_msg.command = DEOS_CMD_SYSTEM_SUBSCRIBE;
-
-    struct deos_subscribe_req_payload req;
-    req.target_service = (uint8_t)DEOS_SERVICE_SENSORS;
-    req.target_command = (uint8_t)DEOS_CMD_SENSOR_IMU_DATA;
-    deos_put_u16_le((uint8_t *)&req.interval_ms, IMU_SUB_INTERVAL_MS);
-    deos_put_u16_le((uint8_t *)&req.lease_ttl_s, IMU_SUB_LEASE_TTL_S);
-
-    memcpy(sub_msg.payload, &req, sizeof(req));
-    sub_msg.payload_len = (uint8_t)sizeof(req);
-
-    if (send_deos_message_can(&sub_msg) == 0)
-    {
-        LOG_INF("Sent IMU SUBSCRIBE (0x%02X -> 0x%02X, interval=%u ms, ttl=%u s)",
-                sub_msg.source, sub_msg.destination,
-                IMU_SUB_INTERVAL_MS, IMU_SUB_LEASE_TTL_S);
-    }
-
-    k_work_reschedule(&imu_sub_work, K_MSEC(IMU_SUB_RENEW_PERIOD_MS));
 }
 
 static int send_get_faults_request(deos_node_id_t target)
@@ -682,16 +643,12 @@ int main(void)
     /* Optional SPI microSD JSONL logger (non-fatal if no card is inserted) */
     (void)sd_logger_init();
 
-    /* Schedule active IMU subscription as DEOS_NODE_DIAG_TOOL (0xF0) with periodic lease renewal */
-    k_work_init_delayable(&imu_sub_work, imu_subscribe_work_handler);
-    k_work_schedule(&imu_sub_work, K_MSEC(IMU_SUB_INITIAL_DELAY_MS));
-
     /* Initialize on-command all-node GET_FAULTS sweep work (triggered by host command) */
     k_work_init_delayable(&fault_sweep_work, fault_sweep_work_handler);
 
-    LOG_INF("DEOS Active Diagnostic Node (0x%02X) started (CAN=%s, CDC=%s, SD=%s, IMU sub=%u ms, faults=on-demand)",
+    LOG_INF("DEOS Active Diagnostic Node (0x%02X) started (CAN=%s, CDC=%s, SD=%s, sub=host-driven, faults=on-demand)",
             DIAG_LOCAL_NODE_ID, can_dev->name, uart_bridge->name,
-            sd_logger_is_active() ? "on" : "off", IMU_SUB_INTERVAL_MS);
+            sd_logger_is_active() ? "on" : "off");
 
     struct can_frame frame;
     deos_message_t msg;

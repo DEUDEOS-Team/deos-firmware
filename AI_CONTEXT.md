@@ -52,7 +52,7 @@ apps/                       independently built Zephyr applications
   steering/                 CAN-FD steering endpoint (ZYT52 QDEC encoder + Hall zero-recalibration)
   brake/                    placeholder directory; no buildable application at snapshot
   diagnosis_control_node/   bidirectional CAN-FD <-> User USB CDC ACM diagnostic bridge node
-  diagnosis_active_node/    active DIAG_TOOL (0xF0) CAN-FD bridge + SD logger with automatic IMU subscription
+  diagnosis_active_node/    active DIAG_TOOL (0xF0) CAN-FD bridge + SD logger + on-command fault sweep
   dummy_can/                CAN diagnostic/test node
   dummy_uart/               UART/frame test application
   lora_transmitter/         standalone LoRa transport test application
@@ -295,11 +295,11 @@ node: DIAG_TOOL_0xF0
 mode: active CAN-FD diagnostic node + bidirectional CAN-FD <-> User USB CDC ACM bridge + SPI microSD JSONL logger
 transport: direct Zephyr CAN API + deos_can_codec + USB CDC ACM (ring_buf, no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
-active_subscriptions: "DEOS_NODE_IMU (0x13) -> SENSORS/IMU_DATA (100 ms interval, 10 s lease TTL, renewed every 5 s)"
+active_subscriptions: "none (host/UI-driven; node only forwards host SUBSCRIBE requests)"
 fault_queries: "On-command DIAGNOSTIC/GET_FAULTS (0x02): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
 ```
 
-Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x06)` / `GET_FAULTS (0x02)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `GET_FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `GET_FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU_DATA` telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. Does not initiate any automatic subscriptions on boot (subscriptions are opened solely by the host/UI). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x06)` / `GET_FAULTS (0x02)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `GET_FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `GET_FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU_DATA` telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
 
 ### steering
 
