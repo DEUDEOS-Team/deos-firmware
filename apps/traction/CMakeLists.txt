@@ -27,6 +27,11 @@ target_sources(app PRIVATE
     ../../lib/deos_transport_can/src/deos_can_codec.c
 )
 
+target_sources_ifdef(CONFIG_TRACTION_HALL_SPEED app PRIVATE
+    src/hall_speed.c
+    src/hall_sensor_zephyr.c
+)
+
 zephyr_include_directories(../common/include)
 zephyr_include_directories(../../lib/deos_core/include)
 zephyr_include_directories(../../lib/deos_protocol/include)

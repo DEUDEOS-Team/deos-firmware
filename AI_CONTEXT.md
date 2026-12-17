@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: bd9af4f9a344717cdb938c184e607056d7e0fe49
+  firmware: 37eb32955578f12bffe39a3be24c13eed8372dee
   docs: ef5a459ba90c1ea06c4c17b883b8a35d67bad536
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: 175a729943ad7341780038cfebaabfc37bfe851c
@@ -256,10 +256,12 @@ node: TRACTION_0x10
 router: false
 transport: CAN_FD
 board_reference: nucleo_h563zi
+sensors: 3-phase BLDC Hall speed sensor (PE2/PE3/PE4 DT aliases hall-a/hall-b/hall-c, GPIO_INT_EDGE_BOTH + pull-up, optional Kconfig CONFIG_TRACTION_HALL_SPEED=n simulation fallback)
+sources: [src/main.c, src/hall_speed.c/.h, src/hall_sensor_zephyr.c/.h]
 handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TRACTION_SET_TARGET_SPEED, TRACTION_SET_GEAR, TRACTION_SET_TORQUE_LIMIT, TRACTION_GET_STATUS, LIGHTING_STATUS]
 ```
 
-`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, simulated telemetry, command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, one-shot `deos_send_heartbeat(DEOS_STATE_STANDBY)` boot announcement after local `INIT -> STANDBY`, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
+`apps/traction/src/main.c` is the best current C endpoint template. It models state, target speed/acceleration, gear, torque limit, 3-phase Hall speed measurement (`hall_speed.c/.h` pure-C estimator + `hall_sensor_zephyr.c/.h` wrap-safe microsecond EXTI/spinlock adapter feeding `current_speed` in `0.01 m/s`, configurable via `apps/traction/Kconfig` including 6N137 inversion and simulated speed fallback), command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, one-shot `deos_send_heartbeat(DEOS_STATE_STANDBY)` boot announcement after local `INIT -> STANDBY`, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
 
 ### bms_gateway
 

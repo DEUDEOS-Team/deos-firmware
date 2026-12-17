@@ -1,0 +1,62 @@
+source "Kconfig.zephyr"
+
+menu "DEOS Traction Hall Speed Sensor"
+
+config TRACTION_HALL_SPEED
+	bool "Enable 3-phase BLDC Hall speed sensor"
+	default y
+	help
+	  Use physical 3-phase Hall sensor GPIO inputs (PE2/PE3/PE4) to measure
+	  motor RPM, vehicle speed, and rotation direction. When disabled,
+	  falls back to the simulated speed ramp.
+
+if TRACTION_HALL_SPEED
+
+config TRACTION_HALL_INVERTED
+	bool "Invert Hall inputs (6N137 optocoupler active-low)"
+	default n
+	help
+	  Enable when reading Hall lines through inverting 6N137 optocouplers
+	  on the vehicle interface board.
+
+config TRACTION_HALL_POLE_PAIRS
+	int "BLDC motor pole pairs (P)"
+	default 4
+	range 1 64
+
+config TRACTION_HALL_EDGES_PER_ELEC_REV
+	int "Hall edges per electrical revolution"
+	default 6
+	range 1 6
+	help
+	  6 for 3-phase rising+falling edge capture, 1 for single-phase rising edge.
+
+config TRACTION_HALL_GEAR_RATIO_X100
+	int "Gearbox reduction ratio (x100)"
+	default 100
+	range 1 10000
+	help
+	  Fixed-point gear reduction ratio scaled by 100 (e.g. 100 = 1.00).
+
+config TRACTION_HALL_WHEEL_RADIUS_MM
+	int "Wheel radius (mm)"
+	default 250
+	range 10 2000
+	help
+	  Driven wheel radius in millimeters (e.g. 250 = 0.250 m).
+
+config TRACTION_HALL_TIMEOUT_MS
+	int "Zero-speed timeout (ms)"
+	default 200
+	range 20 5000
+
+config TRACTION_HALL_FILTER_ALPHA_PCT
+	int "EMA low-pass filter alpha (%)"
+	default 30
+	range 1 100
+	help
+	  Exponential moving average smoothing percentage (1..100, 100 = unfiltered).
+
+endif # TRACTION_HALL_SPEED
+
+endmenu

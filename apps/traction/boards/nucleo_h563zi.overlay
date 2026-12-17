@@ -3,16 +3,45 @@
  * CAN-FD (FDCAN1) Physical Pin Mapping:
  *   RX: PD0
  *   TX: PD1
- * 
+ *
+ * 3-Phase BLDC Hall Sensor Inputs:
+ *   HALL_A: PE2
+ *   HALL_B: PE3
+ *   HALL_C: PE4
+ *
  * LEDs Mapping:
  *   led0 -> green_led_1 (LD1, PB0)
  *   led1 -> yellow_led_1 (LD2, PF4)
  *   led2 -> red_led_1 (LD3, PG4)
  */
 
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
 / {
 	aliases {
 		led2 = &red_led_1;
+		hall-a = &traction_hall_a;
+		hall-b = &traction_hall_b;
+		hall-c = &traction_hall_c;
+	};
+
+	traction_sensors {
+		compatible = "gpio-keys";
+
+		traction_hall_a: hall_a {
+			gpios = <&gpioe 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+			label = "Traction Hall Sensor A";
+		};
+
+		traction_hall_b: hall_b {
+			gpios = <&gpioe 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+			label = "Traction Hall Sensor B";
+		};
+
+		traction_hall_c: hall_c {
+			gpios = <&gpioe 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+			label = "Traction Hall Sensor C";
+		};
 	};
 };
 

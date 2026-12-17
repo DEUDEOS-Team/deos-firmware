@@ -23,6 +23,10 @@
 #include <stdlib.h>
 #include <errno.h>
 
+#if IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
+#include "hall_sensor_zephyr.h"
+#endif
+
 LOG_MODULE_REGISTER(traction_app, LOG_LEVEL_INF);
 
 /* Onboard User LEDs (NUCLEO-H563ZI) */
@@ -35,7 +39,9 @@ static uint16_t     g_target_speed = 0;       /* 0.01 m/s */
 static int16_t      g_target_accel = 0;       /* 0.01 m/s^2 */
 static uint8_t      g_current_gear = DEOS_GEAR_NEUTRAL;
 static uint16_t     g_torque_limit = 10000;   /* 100.00% */
+#if !IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
 static uint16_t     g_simulated_speed = 0;    /* 0.01 m/s */
+#endif
 static uint16_t     g_motor_current = 0;      /* 0.1 A */
 static int16_t      g_inverter_temp = 320;    /* 32.0 degC */
 static int16_t      g_motor_temp = 350;       /* 35.0 degC */
@@ -56,6 +62,17 @@ static struct traction_cal_data g_cal_active  = { .throttle_zero_mv = 0 };
 static struct traction_cal_data g_cal_pending = { .throttle_zero_mv = 0 };
 static uint16_t g_cal_sample_cnt = 0;
 static uint32_t g_cal_mv_sum = 0;
+
+static uint16_t traction_get_current_speed_cms(void)
+{
+#if IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
+    struct hall_sensor_snapshot snap;
+    hall_sensor_get_snapshot(&snap);
+    return snap.speed_cms;
+#else
+    return g_simulated_speed;
+#endif
+}
 
 static const char *state_to_str(deos_state_t s)
 {
@@ -222,7 +239,9 @@ static void traction_state_change_cb(deos_state_t old_state,
         new_state == DEOS_STATE_CALIBRATING ||
         new_state == DEOS_STATE_STANDBY) {
         g_target_speed = 0;
+#if !IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
         g_simulated_speed = 0;
+#endif
         g_motor_current = 0;
         LOG_WRN("Traction in %s: Output power cut off!", state_to_str(new_state));
     }
@@ -333,7 +352,7 @@ static int handle_get_status(const deos_message_t *msg, void *user_data)
     g_rx_count++;
 
     struct deos_traction_status_payload status;
-    status.current_speed = g_simulated_speed;
+    status.current_speed = traction_get_current_speed_cms();
     status.motor_current = g_motor_current;
     status.inverter_temp = g_inverter_temp;
     status.motor_temp = g_motor_temp;
@@ -405,7 +424,7 @@ static int cal_throttle_zero_start(const struct deos_calibration_start_payload *
     ARG_UNUSED(req);
     ARG_UNUSED(ctx);
 
-    if (g_simulated_speed != 0) {
+    if (traction_get_current_speed_cms() != 0) {
         *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
@@ -607,6 +626,14 @@ int main(void)
 
     LOG_INF("All DEOS protocol handlers registered successfully.");
 
+#if IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
+    ret = hall_sensor_init(20U);
+    if (ret < 0) {
+        LOG_ERR("Hall speed sensor init failed: %d", ret);
+        deos_fault_raise(DEOS_FAULT_INVALID_CONFIGURATION, DEOS_FAULT_SEVERITY_ERROR);
+    }
+#endif
+
     /* 5. Start DEOS Stack & CAN Threads */
     ret = deos_start();
     if (ret != 0) {
@@ -633,6 +660,10 @@ int main(void)
         k_sleep(K_MSEC(20));
         ms_counter += 20;
 
+#if IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
+        hall_sensor_update();
+#endif
+
         /* Advance active calibration routine if any (O(1) no-op when idle) */
         deos_cal_tick();
 
@@ -640,10 +671,11 @@ int main(void)
         deos_state_t cur_state = deos_state_get();
         leds_update(cur_state, ms_counter);
 
-        /* 100 ms tasks: simulation dynamics */
+        /* 100 ms tasks: telemetry / simulation dynamics */
         if (ms_counter % 100 == 0) {
             if ((cur_state == DEOS_STATE_ACTIVE || cur_state == DEOS_STATE_READY) &&
                 (g_current_gear == DEOS_GEAR_DRIVE || g_current_gear == DEOS_GEAR_REVERSE)) {
+#if !IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
                 if (g_simulated_speed < g_target_speed) {
                     g_simulated_speed += 20; /* +0.2 m/s ramp */
                     if (g_simulated_speed > g_target_speed) g_simulated_speed = g_target_speed;
@@ -651,12 +683,29 @@ int main(void)
                     if (g_simulated_speed >= 20) g_simulated_speed -= 20;
                     else g_simulated_speed = 0;
                 }
-                g_motor_current = (g_simulated_speed > 0) ? 150 : 10; /* 15.0 A or 1.0 A idle */
+#endif
+                g_motor_current = (traction_get_current_speed_cms() > 0) ? 150 : 10; /* 15.0 A or 1.0 A idle */
             } else {
+#if !IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
                 g_simulated_speed = 0;
+#endif
                 g_motor_current = 0;
             }
         }
+
+#if IS_ENABLED(CONFIG_TRACTION_HALL_SPEED)
+        if (ms_counter % 1000 == 0) {
+            struct hall_sensor_snapshot snap;
+            hall_sensor_get_snapshot(&snap);
+            uint32_t rpm_x10 = (uint32_t)(snap.motor_rpm * 10.0f + 0.5f);
+            uint32_t kmh_x100 = (uint32_t)(snap.vehicle_speed_kmh * 100.0f + 0.5f);
+            LOG_DBG("Hall telemetry: %u.%u RPM | %u.%02u m/s (%u.%02u km/h) | dir=%d",
+                    rpm_x10 / 10U, rpm_x10 % 10U,
+                    snap.speed_cms / 100U, snap.speed_cms % 100U,
+                    kmh_x100 / 100U, kmh_x100 % 100U,
+                    (int)snap.direction);
+        }
+#endif
     }
 
     return 0;
