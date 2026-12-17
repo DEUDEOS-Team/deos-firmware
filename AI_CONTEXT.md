@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6f1d9997bc3b059559bacd7c4b6a5113d1ebbe0e
+  firmware: 2bf5ba616962f19132ccab6249a49eeb5d678325
   docs: de9c1eda1355131d0d2d46f93ff0d0fb42640442
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: cd445cc56764333592823ccccc8472bdd2c848c4
@@ -266,12 +266,14 @@ handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, TR
 primary_node: BMS_GATEWAY_0x30
 hosted_nodes: [BMS_MAIN_0x20, BMS_AUX_0x21]
 router: false
-transport: CAN_FD
-external_bus: Daly BMS protocol
+transport: CAN_FD (fdcan1)
+external_bus: Daly Classic CAN 29-bit (fdcan2, 250 kbps) — cmds 0x90, 0x92, 0x95, 0x96, 0x98, 0x4D, 0x4F
+board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 language: C++17
+handlers: [BMS_GET_STATUS, BMS_GET_CELL_VOLTAGES, BMS_GET_TEMPERATURES, BMS_GET_BALANCING]
 ```
 
-Uses node-specific handlers and `deos_send_from_node` to represent each hosted BMS. Preserve independent requester/state tracking per BMS.
+Modular C++17 OOP gateway (`BmsGateway`, `BmsDevice`, `DalyParser`, `HardwareWatchdog`). Uses two-phase startup (`init()` before `deos_start()`, `start()` after `deos_can_transport_init()` + `deos_start()`) and `deos_send_from_node` with explicit little-endian wire packing (`deos_put_u16_le`/`deos_put_i16_le`) for each hosted BMS (`BMS_MAIN` 20S / `BMS_AUX` 7S). `BmsDevice` guards state under `k_mutex` while deferring all DEOS TX/fault/state calls outside the lock, enforces a 3 s boot grace period before `DEOS_FAULT_BMS_COMM_LOST`, and raises edge-triggered Daly `0x98` faults. Dedicated 2048 B threads handle Daly RX, Daly polling, and 100 ms-paced list responses (`CELL_VOLTAGE`, `TEMPERATURE`, `BALANCING` with `0x00` end-of-list sentinel). Monitors CAN Bus-Off via ISR-safe atomic flags (`DEOS_FAULT_GW_FD_BUS_OFF` / `DEOS_FAULT_GW_CAN_BUS_OFF`) and feeds STM32 IWDG (`500 ms`, gracefully degrades on boards without `watchdog0` alias).
 
 ### diagnosis_control_node
 
