@@ -34,6 +34,8 @@ public:
 
     bool isOnline(int64_t now_ms) const;
     bool isCacheFresh(int64_t now_ms) const;
+    bool hasActiveCriticalAlarm() const;
+    int validateStateTransition(deos_state_t current_state, deos_state_t requested_state) const;
     DeosBmsStatus getStatusSnapshot() const;
 
     void setPendingStatusRequester(deos_node_id_t requester);

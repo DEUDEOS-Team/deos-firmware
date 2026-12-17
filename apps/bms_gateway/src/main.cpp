@@ -15,6 +15,14 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
 namespace {
 
+#if defined(CONFIG_SOC_SERIES_STM32H5X)
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_STM32H5;
+#elif defined(CONFIG_SOC_SERIES_STM32F4X)
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_STM32F4;
+#else
+constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_UNKNOWN;
+#endif
+
 constexpr uint32_t kGatewayServices =
     (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_DIAGNOSTIC);
 constexpr uint32_t kBmsServices =
@@ -63,11 +71,11 @@ int main(void) {
     }
 
     /* 4. Node capability metadata (GET_NODE_INFO) */
-    deos_set_node_info_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_HW_TYPE_STM32H5,
+    deos_set_node_info_for_node(DEOS_NODE_BMS_GATEWAY, kBoardHwType,
                                 1, 0, 0, 0x424D5347U /* 'BMSG' */, kGatewayServices);
-    deos_set_node_info_for_node(DEOS_NODE_BMS_MAIN, DEOS_HW_TYPE_STM32H5,
+    deos_set_node_info_for_node(DEOS_NODE_BMS_MAIN, kBoardHwType,
                                 1, 0, 0, 0x424D534DU /* 'BMSM' */, kBmsServices);
-    deos_set_node_info_for_node(DEOS_NODE_BMS_AUX, DEOS_HW_TYPE_STM32H5,
+    deos_set_node_info_for_node(DEOS_NODE_BMS_AUX, kBoardHwType,
                                 1, 0, 0, 0x424D5341U /* 'BMSA' */, kBmsServices);
 
     /* 5. Vehicle SSOT SET_STATE / SAFE authority across all 3 local nodes */

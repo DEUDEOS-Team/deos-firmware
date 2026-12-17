@@ -4,6 +4,7 @@
 #include "daly_parser.h"
 #include <deos/deos.h>
 #include <deos/deos_fault.h>
+#include <deos/deos_state.h>
 #include <errno.h>
 #include <string.h>
 #include <zephyr/logging/log.h>
@@ -105,6 +106,16 @@ int BmsGateway::init(const struct device *deos_can_dev) {
     rc = registerHandlersForNode(DEOS_NODE_BMS_AUX);
     if (rc != 0) {
         return rc;
+    }
+
+    /* Guard hosted BMS nodes against broadcast SET_STATE -> STANDBY/READY/ACTIVE while offline/faulted */
+    for (auto &dev : devices_) {
+        rc = deos_state_set_callbacks_for_node(dev.getNodeId(), bmsStateValidateCb, nullptr, &dev);
+        if (rc != 0) {
+            LOG_ERR("Failed to register state guard for BMS 0x%02X: %d",
+                    static_cast<unsigned>(dev.getNodeId()), rc);
+            return rc;
+        }
     }
 
     initialized_ = true;
@@ -221,13 +232,13 @@ void BmsGateway::supervise() {
 #endif
 }
 
-void BmsGateway::sendDalyRequest(uint8_t data_id, uint8_t board_num) {
+void BmsGateway::sendDalyRequest(uint8_t data_id, uint8_t board_num, k_timeout_t timeout) {
     struct can_frame frame = {};
     frame.flags = CAN_FRAME_IDE;
     frame.id = build_daly_req_id(data_id, board_num);
     frame.dlc = 8U;
 
-    const int rc = can_send(can_daly_, &frame, K_MSEC(100), nullptr, nullptr);
+    const int rc = can_send(can_daly_, &frame, timeout, nullptr, nullptr);
     if (rc != 0) {
         LOG_DBG("Daly CAN TX failed (board=0x%02X cmd=0x%02X): %d", board_num, data_id, rc);
     }
@@ -342,6 +353,18 @@ void BmsGateway::sendBalancing(BmsDevice *device, deos_node_id_t target_node) {
                               DEOS_CMD_BMS_BALANCING, &end_pl, sizeof(end_pl));
 }
 
+int BmsGateway::bmsStateValidateCb(deos_state_t current_state,
+                                   deos_state_t requested_state,
+                                   deos_node_id_t requester,
+                                   void *ctx) {
+    ARG_UNUSED(requester);
+    const auto *dev = static_cast<const BmsDevice *>(ctx);
+    if (!dev) {
+        return -EINVAL;
+    }
+    return dev->validateStateTransition(current_state, requested_state);
+}
+
 int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
     auto *gw = static_cast<BmsGateway *>(user_data);
     if (!gw || !msg) {
@@ -372,7 +395,7 @@ int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
             gw->sendBmsStatus(device, msg->source);
         } else {
             device->setPendingStatusRequester(msg->source);
-            gw->sendDalyRequest(DALY_CMD_PACK_INFO, device->getBoardId());
+            gw->sendDalyRequest(DALY_CMD_PACK_INFO, device->getBoardId(), K_NO_WAIT);
         }
         break;
 
@@ -381,7 +404,7 @@ int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
             gw->queueList(device, msg->source, ListJob::CellVoltages);
         } else {
             device->setPendingCellsRequester(msg->source);
-            gw->sendDalyRequest(DALY_CMD_CELL_VOLTAGES, device->getBoardId());
+            gw->sendDalyRequest(DALY_CMD_CELL_VOLTAGES, device->getBoardId(), K_NO_WAIT);
         }
         break;
 
@@ -390,8 +413,8 @@ int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
             gw->queueList(device, msg->source, ListJob::Temperatures);
         } else {
             device->setPendingTempsRequester(msg->source);
-            gw->sendDalyRequest(DALY_CMD_CELL_TEMPERATURES, device->getBoardId());
-            gw->sendDalyRequest(DALY_CMD_MIN_MAX_TEMP, device->getBoardId());
+            gw->sendDalyRequest(DALY_CMD_CELL_TEMPERATURES, device->getBoardId(), K_NO_WAIT);
+            gw->sendDalyRequest(DALY_CMD_MIN_MAX_TEMP, device->getBoardId(), K_NO_WAIT);
         }
         break;
 
@@ -400,8 +423,8 @@ int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
             gw->queueList(device, msg->source, ListJob::Balancing);
         } else {
             device->setPendingBalancingRequester(msg->source);
-            gw->sendDalyRequest(DALY_CMD_BALANCING_STATE, device->getBoardId());
-            gw->sendDalyRequest(DALY_CMD_BALANCING_CELLS, device->getBoardId());
+            gw->sendDalyRequest(DALY_CMD_BALANCING_STATE, device->getBoardId(), K_NO_WAIT);
+            gw->sendDalyRequest(DALY_CMD_BALANCING_CELLS, device->getBoardId(), K_NO_WAIT);
         }
         break;
 
@@ -610,7 +633,7 @@ void BmsGateway::dalyPollingLoop() {
 
         for (auto &dev : devices_) {
             for (uint8_t cmd : kPollCmds) {
-                sendDalyRequest(cmd, dev.getBoardId());
+                sendDalyRequest(cmd, dev.getBoardId(), K_MSEC(50));
                 k_msleep(100);
             }
             k_msleep(100);

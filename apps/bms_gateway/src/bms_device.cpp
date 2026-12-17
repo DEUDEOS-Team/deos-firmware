@@ -3,6 +3,7 @@
 #include <deos/deos.h>
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
+#include <errno.h>
 #include <limits.h>
 #include <string.h>
 #include <zephyr/logging/log.h>
@@ -16,6 +17,8 @@ struct AlarmMapping {
     uint16_t fault_id;
     deos_fault_severity_t severity;
 };
+
+constexpr uint8_t kCriticalAlarmMask = 0x3FU; /* Bits 0..5: all CRITICAL Daly 0x98 faults */
 
 constexpr AlarmMapping kAlarmMappings[] = {
     {0U, DEOS_FAULT_BMS_PACK_OVERVOLTAGE,      DEOS_FAULT_SEVERITY_CRITICAL},
@@ -79,6 +82,40 @@ bool BmsDevice::isCacheFresh(int64_t now_ms) const {
     return fresh;
 }
 
+bool BmsDevice::hasActiveCriticalAlarm() const {
+    k_mutex_lock(&lock_, K_FOREVER);
+    const bool critical = (active_alarms_mask_ & kCriticalAlarmMask) != 0U;
+    k_mutex_unlock(&lock_);
+    return critical;
+}
+
+int BmsDevice::validateStateTransition(deos_state_t current_state,
+                                       deos_state_t requested_state) const {
+    ARG_UNUSED(current_state);
+
+    /* Emergency transitions are always permitted */
+    if (requested_state == DEOS_STATE_SAFE || requested_state == DEOS_STATE_FAULT) {
+        return 0;
+    }
+
+    if (requested_state == DEOS_STATE_STANDBY ||
+        requested_state == DEOS_STATE_READY ||
+        requested_state == DEOS_STATE_ACTIVE) {
+        if (!isOnline(k_uptime_get())) {
+            LOG_WRN("BMS 0x%02X rejected transition -> %s: Daly BMS is offline",
+                    static_cast<unsigned>(deos_node_id_), deos_state_name(requested_state));
+            return -EACCES;
+        }
+        if (hasActiveCriticalAlarm()) {
+            LOG_WRN("BMS 0x%02X rejected transition -> %s: active critical Daly alarm",
+                    static_cast<unsigned>(deos_node_id_), deos_state_name(requested_state));
+            return -EACCES;
+        }
+    }
+
+    return 0;
+}
+
 DeosBmsStatus BmsDevice::getStatusSnapshot() const {
     k_mutex_lock(&lock_, K_FOREVER);
     const DeosBmsStatus copy = status_;
@@ -129,18 +166,24 @@ void BmsDevice::promoteToStandbyIfInit() {
 void BmsDevice::checkCommStatus(int64_t now_ms, int64_t start_time_ms) {
     bool raise_gw_lost = false;
     bool raise_bms_critical = false;
+    bool recheck_cleared_fault = false;
+    bool was_ever_seen = false;
     bool clear_faults = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
     const bool in_boot_grace = !ever_seen_ && ((now_ms - start_time_ms) < BMS_BOOT_GRACE_MS);
     if (!in_boot_grace) {
         const bool current_online = ever_seen_ && ((now_ms - last_rx_ms_) < BMS_TIMEOUT_MS);
+        was_ever_seen = ever_seen_;
         if (!current_online && !comm_fault_raised_) {
             comm_fault_raised_ = true;
             raise_gw_lost = true;
             /* Only escalate logical BMS node to CRITICAL FAULT if it was previously online;
              * if absent from boot, it stays in INIT and already prevents vehicle arming. */
             raise_bms_critical = ever_seen_;
+        } else if (!current_online && comm_fault_raised_) {
+            /* Guard against CLEAR_FAULTS while Daly link is still physically offline */
+            recheck_cleared_fault = true;
         } else if (current_online && comm_fault_raised_) {
             comm_fault_raised_ = false;
             clear_faults = true;
@@ -162,6 +205,16 @@ void BmsDevice::checkCommStatus(int64_t now_ms, int64_t start_time_ms) {
         LOG_ERR("BMS Board %u (0x%02X) Comm Lost! Fault 0x%04X (critical=%d)",
                 daly_board_number_, static_cast<unsigned>(deos_node_id_),
                 gw_fault_id, raise_bms_critical ? 1 : 0);
+    } else if (recheck_cleared_fault) {
+        if (!deos_fault_is_active_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id)) {
+            deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id,
+                                      DEOS_FAULT_SEVERITY_ERROR);
+        }
+        if (was_ever_seen &&
+            !deos_fault_is_active_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT)) {
+            deos_fault_raise_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT,
+                                      DEOS_FAULT_SEVERITY_CRITICAL);
+        }
     } else if (clear_faults) {
         deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id);
         deos_fault_set_inactive_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT);
@@ -343,20 +396,20 @@ void BmsDevice::updateAlarms(const DalyAlarmInfo &info) {
 
     promoteToStandbyIfInit();
 
-    /* Edge-triggered fault transitions: avoid periodic fault/log spam */
+    /* Edge-triggered fault transitions + re-assertion if CLEAR_FAULTS wiped a still-active alarm */
     const uint8_t changed = static_cast<uint8_t>(prev_mask ^ new_mask);
-    if (changed == 0U) {
+    if (changed == 0U && new_mask == 0U) {
         return;
     }
 
     for (const auto &entry : kAlarmMappings) {
         const uint8_t bit_mask = static_cast<uint8_t>(1U << entry.bit);
-        if ((changed & bit_mask) == 0U) {
-            continue;
-        }
         if ((new_mask & bit_mask) != 0U) {
-            deos_fault_raise_for_node(deos_node_id_, entry.fault_id, entry.severity);
-        } else {
+            if ((changed & bit_mask) != 0U ||
+                !deos_fault_is_active_for_node(deos_node_id_, entry.fault_id)) {
+                deos_fault_raise_for_node(deos_node_id_, entry.fault_id, entry.severity);
+            }
+        } else if ((changed & bit_mask) != 0U) {
             deos_fault_set_inactive_for_node(deos_node_id_, entry.fault_id);
         }
     }

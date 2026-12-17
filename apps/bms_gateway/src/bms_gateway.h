@@ -45,7 +45,7 @@ private:
     BmsDevice *findBmsByBoardId(uint8_t board_id);
 
     int registerHandlersForNode(deos_node_id_t node_id);
-    void sendDalyRequest(uint8_t data_id, uint8_t board_num);
+    void sendDalyRequest(uint8_t data_id, uint8_t board_num, k_timeout_t timeout);
     void queueList(BmsDevice *device, deos_node_id_t target, ListJob job);
 
     void sendBmsStatus(BmsDevice *device, deos_node_id_t target_node);
@@ -58,6 +58,8 @@ private:
     void dalyPollingLoop();
     void listSenderLoop();
 
+    static int bmsStateValidateCb(deos_state_t current_state, deos_state_t requested_state,
+                                  deos_node_id_t requester, void *ctx);
     static int deosMsgHandler(const deos_message_t *msg, void *user_data);
     static void dalyRxIsr(const struct device *dev, struct can_frame *frame, void *user_data);
     static void deosCanStateChangeIsr(const struct device *dev, enum can_state state,
