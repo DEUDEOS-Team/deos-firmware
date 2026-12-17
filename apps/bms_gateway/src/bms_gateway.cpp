@@ -118,6 +118,11 @@ int BmsGateway::init(const struct device *deos_can_dev) {
         }
     }
 
+    /* Arm DEOS CAN-FD Bus-Off ISR hook before deos_can_transport_init() starts the controller */
+    if (can_deos_ && device_is_ready(can_deos_)) {
+        can_set_state_change_callback(can_deos_, deosCanStateChangeIsr, this);
+    }
+
     initialized_ = true;
     return 0;
 }
@@ -130,9 +135,6 @@ int BmsGateway::start() {
         return 0;
     }
 
-    if (can_deos_ && device_is_ready(can_deos_)) {
-        can_set_state_change_callback(can_deos_, deosCanStateChangeIsr, this);
-    }
     can_set_state_change_callback(can_daly_, dalyCanStateChangeIsr, this);
 
     struct can_filter filter = {};
@@ -383,6 +385,7 @@ int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
     if (msg->payload_len != 0U) {
         LOG_WRN("BMS request cmd=0x%02X from 0x%02X has unexpected payload_len=%u",
                 msg->command, static_cast<unsigned>(msg->source), msg->payload_len);
+        (void)deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
         return -EINVAL;
     }
 
