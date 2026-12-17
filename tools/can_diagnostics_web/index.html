@@ -369,6 +369,24 @@
 
       <!-- VIEW 3: FAULTS MONITOR -->
       <section class="view" id="view-faults" role="tabpanel" hidden>
+        <div class="filter-bar">
+          <label class="field-inline">
+            <span class="field-label">Node</span>
+            <select id="fault-node-select" aria-label="Target node for fault query">
+              <option value="254">0xFE - All Nodes (Sweep)</option>
+              <option value="3">0x03 - MAIN_STM32</option>
+              <option value="16">0x10 - TRACTION</option>
+              <option value="17">0x11 - STEERING</option>
+              <option value="18">0x12 - BRAKE</option>
+              <option value="19">0x13 - IMU</option>
+              <option value="32">0x20 - BMS_MAIN</option>
+              <option value="33">0x21 - BMS_AUX</option>
+              <option value="48">0x30 - BMS_GATEWAY</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-primary" id="btn-fault-refresh" disabled>Refresh Faults</button>
+          <span class="muted-text sub-status" id="fault-status">Click any Active Bus Node or choose a node and click Refresh Faults.</span>
+        </div>
         <div class="table-wrap faults-wrap">
           <table class="data-table">
             <thead>

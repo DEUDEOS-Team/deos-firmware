@@ -128,6 +128,10 @@ const els = {
   badgeFaults: $('badge-faults'),
   badgeSubs: $('badge-subs'),
 
+  faultNodeSelect: $('fault-node-select'),
+  btnFaultRefresh: $('btn-fault-refresh'),
+  faultStatus: $('fault-status'),
+
   subTxBadge: $('sub-tx-badge'),
   subNode: $('sub-node'),
   subService: $('sub-service'),
@@ -290,15 +294,23 @@ function handleFramedPacket(frameEvt) {
         state.telemetry.calibration = dec.rawValues;
         state.dirty.telemetry = true;
         break;
-      case 'fault':
+      case 'fault': {
+        const rv = dec.rawValues;
+        if (!rv) break;
+        if (rv.faultId === 0) {
+          els.faultStatus.textContent = `Fault list complete from ${record.srcName} (${hex(msg.source)})`;
+          break;
+        }
         state.faults.unshift({
           timestamp,
+          nodeId: msg.source,
           node: record.srcName,
-          ...dec.rawValues,
+          ...rv,
         });
         if (state.faults.length > MAX_FAULTS) state.faults.pop();
         state.dirty.faults = true;
         break;
+      }
       case 'subscribe_resp': {
         const rv = dec.rawValues;
         if (rv) {
@@ -430,6 +442,8 @@ function renderNodes() {
     const ageMs = now - n.lastSeen;
     const isStale = ageMs > NODE_STALE_MS;
     const card = el('div', `node-card${isStale ? ' is-stale' : ''}`);
+    card.title = `Click to inspect & refresh faults for ${nodeName(n.id)}`;
+    card.addEventListener('click', () => openNodeFaults(n.id));
 
     const top = el('div', 'node-top');
     const titleWrap = el('div');
@@ -649,9 +663,17 @@ function renderInspector(rec) {
 
 function renderFaults() {
   els.faultsTbody.textContent = '';
-  if (state.faults.length === 0) {
+  const selectedNode = Number(els.faultNodeSelect.value);
+  const visibleFaults = selectedNode === 0xFE
+    ? state.faults
+    : state.faults.filter((f) => f.nodeId === selectedNode);
+
+  if (visibleFaults.length === 0) {
     const tr = el('tr');
-    const td = el('td', 'empty-cell', 'No fault frames received yet.');
+    const msg = selectedNode === 0xFE
+      ? 'No fault frames received yet.'
+      : `No fault frames for ${nodeName(selectedNode)} (${hex(selectedNode)}).`;
+    const td = el('td', 'empty-cell', msg);
     td.colSpan = 8;
     tr.append(td);
     els.faultsTbody.append(tr);
@@ -659,7 +681,7 @@ function renderFaults() {
   }
 
   const frag = document.createDocumentFragment();
-  for (const f of state.faults) {
+  for (const f of visibleFaults) {
     const tr = el('tr');
     const tdSev = el('td');
     tdSev.append(el('span', `badge badge-${severityLevel(f.severityCode)}`, f.severity));
@@ -677,6 +699,63 @@ function renderFaults() {
     frag.append(tr);
   }
   els.faultsTbody.append(frag);
+}
+
+async function refreshFaultsForNode(targetNode = Number(els.faultNodeSelect.value)) {
+  if (targetNode === 0xFE) {
+    state.faults.length = 0;
+  } else {
+    state.faults = state.faults.filter((f) => f.nodeId !== targetNode);
+  }
+  state.dirty.faults = true;
+  state.dirty.kpis = true;
+  scheduleRender();
+
+  try {
+    await sendDeosFrame({
+      destination: targetNode,
+      service: 0x06, // DIAGNOSTIC
+      command: 0x02, // GET_FAULTS
+      messageClass: 0x4, // REQUEST
+      priority: 6,       // LOW
+      ack: true,
+    });
+    const label = targetNode === 0xFE ? 'All Nodes (0xFE sweep)' : `${nodeName(targetNode)} (${hex(targetNode)})`;
+    els.faultStatus.textContent = `Requested GET_FAULTS -> ${label}`;
+  } catch (err) {
+    els.faultStatus.textContent = `Fault refresh failed: ${err.message || err}`;
+  }
+}
+
+function switchTab(view) {
+  document.querySelectorAll('.tab').forEach((b) => {
+    const active = b.dataset.view === view;
+    b.classList.toggle('is-active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.view').forEach((sec) => {
+    const match = sec.id === `view-${view}`;
+    sec.classList.toggle('is-active', match);
+    sec.hidden = !match;
+  });
+}
+
+function openNodeFaults(nodeId) {
+  const optExists = [...els.faultNodeSelect.options].some((o) => Number(o.value) === nodeId);
+  if (!optExists) {
+    const opt = document.createElement('option');
+    opt.value = String(nodeId);
+    opt.textContent = `${hex(nodeId)} - ${nodeName(nodeId)}`;
+    els.faultNodeSelect.append(opt);
+  }
+  els.faultNodeSelect.value = String(nodeId);
+  renderFaults();
+  switchTab('faults');
+  if (state.mode === 'serial') {
+    refreshFaultsForNode(nodeId);
+  } else {
+    els.faultStatus.textContent = `Showing faults for ${nodeName(nodeId)} (${hex(nodeId)}). Connect Serial to query live.`;
+  }
 }
 
 /* ---------------- Subscriptions & Web Serial TX ---------------- */
@@ -922,6 +1001,7 @@ function updateConnectionUi() {
   els.btnDemo.classList.toggle('is-active', state.mode === 'demo');
   els.baudSelect.disabled = state.mode === 'serial';
   els.btnSubSend.disabled = state.mode !== 'serial';
+  els.btnFaultRefresh.disabled = state.mode !== 'serial';
   document.querySelectorAll('.card-refresh, .card-sub').forEach((btn) => {
     btn.disabled = state.mode !== 'serial';
   });
@@ -1252,21 +1332,13 @@ function bindEvents() {
     btn.addEventListener('click', () => toggleCardSubscription(btn.dataset.sub));
   });
 
+  // Faults
+  els.faultNodeSelect.addEventListener('change', renderFaults);
+  els.btnFaultRefresh.addEventListener('click', () => refreshFaultsForNode());
+
   // Tabs
   document.querySelectorAll('.tab').forEach((tabBtn) => {
-    tabBtn.addEventListener('click', () => {
-      const view = tabBtn.dataset.view;
-      document.querySelectorAll('.tab').forEach((b) => {
-        const active = b === tabBtn;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      document.querySelectorAll('.view').forEach((sec) => {
-        const match = sec.id === `view-${view}`;
-        sec.classList.toggle('is-active', match);
-        sec.hidden = !match;
-      });
-    });
+    tabBtn.addEventListener('click', () => switchTab(tabBtn.dataset.view));
   });
 
   // Sniffer row selection

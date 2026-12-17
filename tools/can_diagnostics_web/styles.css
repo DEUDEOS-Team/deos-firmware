@@ -987,3 +987,12 @@ select option {
   margin: 0;
   font-size: 12px;
 }
+
+.node-card {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.node-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
