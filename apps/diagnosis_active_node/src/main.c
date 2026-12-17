@@ -21,8 +21,7 @@ LOG_MODULE_REGISTER(diagnosis_active_node, LOG_LEVEL_INF);
 #define IMU_SUB_LEASE_TTL_S          10U    /* Auto-expires if diag node disconnects */
 #define IMU_SUB_INITIAL_DELAY_MS     500U
 #define IMU_SUB_RENEW_PERIOD_MS      5000U  /* Renew at half-TTL for seamless recovery */
-#define FAULT_POLL_INITIAL_DELAY_MS  1500U
-#define FAULT_POLL_STEP_PERIOD_MS    2500U  /* Staggered round-robin (5 s per node) */
+#define FAULT_SWEEP_STEP_DELAY_MS    150U   /* Stagger unicast GET_FAULTS across nodes */
 
 #define CAN_RX_QUEUE_SIZE            32
 #define UART_MAGIC_1                 0xAA
@@ -47,13 +46,27 @@ static atomic_t local_tx_seq = ATOMIC_INIT(0);
 static const struct device *can_dev;
 static const struct device *uart_bridge;
 static struct k_work_delayable imu_sub_work;
-static struct k_work_delayable fault_poll_work;
+static struct k_work_delayable fault_sweep_work;
+static K_MUTEX_DEFINE(fault_sweep_lock);
 
-static const deos_node_id_t fault_poll_targets[] = {
-    DEOS_NODE_IMU,
+/*
+ * All queryable DEOS vehicle nodes on the CAN-FD bus (and main_node-hosted IMU).
+ * Per ICD_Fault_Management (GET_FAULTS 0x02), each node only answers unicast
+ * requests addressed to its own node_id, so an all-node command fans out one
+ * unicast REQUEST / DIAGNOSTIC (0x06) / GET_FAULTS (0x02) per node.
+ */
+static const deos_node_id_t fault_sweep_targets[] = {
     DEOS_NODE_MAIN_STM32,
+    DEOS_NODE_TRACTION,
+    DEOS_NODE_STEERING,
+    DEOS_NODE_BRAKE,
+    DEOS_NODE_IMU,
+    DEOS_NODE_BMS_MAIN,
+    DEOS_NODE_BMS_AUX,
+    DEOS_NODE_BMS_GATEWAY,
 };
-static size_t fault_poll_index;
+static size_t fault_sweep_index;
+static bool fault_sweep_active;
 
 /* CAN RX ISR: enqueue only, never log or decode here */
 static void can_rx_callback(const struct device *dev, struct can_frame *frame, void *user_data)
@@ -220,13 +233,8 @@ static void imu_subscribe_work_handler(struct k_work *work)
     k_work_reschedule(&imu_sub_work, K_MSEC(IMU_SUB_RENEW_PERIOD_MS));
 }
 
-static void fault_poll_work_handler(struct k_work *work)
+static int send_get_faults_request(deos_node_id_t target)
 {
-    ARG_UNUSED(work);
-
-    deos_node_id_t target = fault_poll_targets[fault_poll_index];
-    fault_poll_index = (fault_poll_index + 1U) % ARRAY_SIZE(fault_poll_targets);
-
     deos_message_t req_msg;
     memset(&req_msg, 0, sizeof(req_msg));
     req_msg.priority = DEOS_PRIO_LOW;
@@ -239,9 +247,59 @@ static void fault_poll_work_handler(struct k_work *work)
     req_msg.command = DEOS_CMD_DIAG_GET_FAULTS;
     req_msg.payload_len = 0;
 
-    (void)send_deos_message_can(&req_msg);
+    return send_deos_message_can(&req_msg);
+}
 
-    k_work_reschedule(&fault_poll_work, K_MSEC(FAULT_POLL_STEP_PERIOD_MS));
+static void fault_sweep_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+
+    deos_node_id_t target = DEOS_NODE_INVALID;
+    bool should_send = false;
+    bool has_more = false;
+
+    k_mutex_lock(&fault_sweep_lock, K_FOREVER);
+    if (fault_sweep_active && fault_sweep_index < ARRAY_SIZE(fault_sweep_targets))
+    {
+        target = fault_sweep_targets[fault_sweep_index++];
+        should_send = true;
+        has_more = (fault_sweep_index < ARRAY_SIZE(fault_sweep_targets));
+        if (!has_more)
+        {
+            fault_sweep_active = false;
+        }
+    }
+    else
+    {
+        fault_sweep_active = false;
+    }
+    k_mutex_unlock(&fault_sweep_lock);
+
+    if (should_send)
+    {
+        if (send_get_faults_request(target) == 0)
+        {
+            LOG_INF("Sent GET_FAULTS request -> 0x%02X (%s)",
+                    target, deos_node_name(target));
+        }
+    }
+
+    if (has_more)
+    {
+        k_work_reschedule(&fault_sweep_work, K_MSEC(FAULT_SWEEP_STEP_DELAY_MS));
+    }
+}
+
+static void trigger_fault_sweep_all(void)
+{
+    k_mutex_lock(&fault_sweep_lock, K_FOREVER);
+    fault_sweep_index = 0;
+    fault_sweep_active = true;
+    k_mutex_unlock(&fault_sweep_lock);
+
+    LOG_INF("Starting on-command GET_FAULTS sweep across all %u vehicle nodes",
+            (unsigned)ARRAY_SIZE(fault_sweep_targets));
+    k_work_reschedule(&fault_sweep_work, K_NO_WAIT);
 }
 
 static inline int abs_i16(int16_t v)
@@ -308,14 +366,22 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
         msg->payload_len >= sizeof(struct deos_diagnostic_fault_payload))
     {
         uint16_t fault_id = deos_get_u16_le(&msg->payload[0]);
-        if (fault_id != DEOS_FAULT_ID_END_OF_LIST)
+        if (fault_id == DEOS_FAULT_ID_END_OF_LIST)
+        {
+            LOG_INF("FAULT LIST END | src=0x%02X (%s)",
+                    msg->source, deos_node_name(msg->source));
+        }
+        else
         {
             uint8_t severity = msg->payload[2];
             uint8_t state = msg->payload[3];
             uint16_t count = deos_get_u16_le(&msg->payload[4]);
             uint32_t last_ms = deos_get_u32_le(&msg->payload[6]);
-            LOG_WRN("FAULT | src=0x%02X id=0x%04X sev=%u state=%u cnt=%u t=%u ms",
-                    msg->source, fault_id, severity, state, count, last_ms);
+            LOG_WRN("FAULT | src=0x%02X (%s) id=0x%04X (%s) sev=%s state=%u cnt=%u t=%u ms",
+                    msg->source, deos_node_name(msg->source),
+                    fault_id, deos_fault_name(fault_id),
+                    deos_fault_severity_name((deos_fault_severity_t)severity),
+                    state, count, last_ms);
         }
     }
 }
@@ -432,6 +498,31 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
                 {
                     LOG_WRN("Host RX deos_frame_decode failed (len=%u)", (unsigned)expected_len);
                 }
+                else if (msg.message_class == DEOS_CLASS_REQUEST &&
+                         msg.service == DEOS_SERVICE_DIAGNOSTIC &&
+                         msg.command == DEOS_CMD_DIAG_GET_FAULTS &&
+                         (msg.destination == DEOS_NODE_CAN_BROADCAST ||
+                          msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
+                          msg.destination == DIAG_LOCAL_NODE_ID))
+                {
+                    /*
+                     * On-command all-node fault sweep: expand broadcast GET_FAULTS
+                     * into staggered unicast GET_FAULTS requests per ICD_Fault_Management.
+                     */
+                    trigger_fault_sweep_all();
+                }
+                else if (msg.message_class == DEOS_CLASS_REQUEST &&
+                         msg.service == DEOS_SERVICE_DIAGNOSTIC &&
+                         msg.command == DEOS_CMD_DIAG_GET_FAULTS)
+                {
+                    /* On-command single-node GET_FAULTS (normalize source to DIAG_TOOL & mirror) */
+                    msg.source = DIAG_LOCAL_NODE_ID;
+                    if (send_deos_message_can(&msg) == 0)
+                    {
+                        LOG_INF("Host GET_FAULTS -> 0x%02X (%s)",
+                                msg.destination, deos_node_name(msg.destination));
+                    }
+                }
                 else if (deos_can_encode_frame(&msg, &tx_frame) != 0)
                 {
                     LOG_WRN("Host RX deos_can_encode_frame failed");
@@ -535,11 +626,10 @@ int main(void)
     k_work_init_delayable(&imu_sub_work, imu_subscribe_work_handler);
     k_work_schedule(&imu_sub_work, K_MSEC(IMU_SUB_INITIAL_DELAY_MS));
 
-    /* Schedule staggered GET_FAULTS polling for IMU (0x13) and MAIN_STM32 (0x03) */
-    k_work_init_delayable(&fault_poll_work, fault_poll_work_handler);
-    k_work_schedule(&fault_poll_work, K_MSEC(FAULT_POLL_INITIAL_DELAY_MS));
+    /* Initialize on-command all-node GET_FAULTS sweep work (triggered by host command) */
+    k_work_init_delayable(&fault_sweep_work, fault_sweep_work_handler);
 
-    LOG_INF("DEOS Active Diagnostic Node (0x%02X) started (CAN=%s, CDC=%s, SD=%s, IMU sub=%u ms)",
+    LOG_INF("DEOS Active Diagnostic Node (0x%02X) started (CAN=%s, CDC=%s, SD=%s, IMU sub=%u ms, faults=on-demand)",
             DIAG_LOCAL_NODE_ID, can_dev->name, uart_bridge->name,
             sd_logger_is_active() ? "on" : "off", IMU_SUB_INTERVAL_MS);
 
