@@ -38,7 +38,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
 1. **Donanım & Watchdog hazırlığı:** GPIO, PWM/ADC/sensörler, `STM32 IWDG` (`hwinfo` reset sebebi okunur).
 2. **`deos_init(&cfg)`:** `node_id = DEOS_NODE_<ECU>`, `router_enabled = false`, `hosted_nodes_enabled = <true/false>`.
 3. **Varsa hosted düğümler:** `deos_register_local_node(...)` — **mutlaka `deos_can_transport_init()` ve `deos_start()` ÖNCESİNDE!** (Aksi halde CAN-FD donanım RX filtresi hosted düğümler için kurulmaz.)
-4. **Düğüm üstverisi (`GET_NODE_INFO`):** `deos_set_node_info[_for_node](...)` ile `hw_type`, firmware sürümü ve `supported_services` bitmask'i kaydedilir.
+4. **Düğüm kimliği ve üstverisi (`GET_NODE_INFO` — ZORUNLU):** Her birincil ve hosted düğüm için `deos_set_node_info[_for_node](...)` çağrılarak gerçek `hw_type`, firmware sürümü (`major.minor.patch`), `git_hash` ve `supported_services` bitmask'i kaydedilir (varsayılanlara bırakılmamalı; detaylar Bölüm 3.1'de).
 5. **Durum makinesi yetki listesi (KRİTİK!):**
    Tek satırda ortak güvenlik konfigürasyonundan beslenin — el ile eksik allowlist yazmayın:
    ```c
@@ -82,6 +82,32 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
   2. Kart overlay'inde `estop` devicetree alias'ını tanımlayın; GPIO okuma hatasında (`< 0`) fail-safe olarak basılı (`true`) döndürün ve `DEOS_FAULT_ESTOP_HARDWARE_FAULT` yükseltin.
   3. Basıldığında **`deos_state_trigger_estop()`**, bırakıldığında **`deos_state_release_estop()`** çağırın (`deos_fault_raise(ESTOP)` yerine doğrudan bu API'yi kullanın — bırakıldığında düğüm kilitli `SAFE`'te bekler, kendi kendine `STANDBY`'ye geçmez).
 
+### 3.1. `GET_NODE_INFO` Zorunluluğu (Her Düğüm İçin Mecburi)
+
+Sistemdeki **her düğüm** (birincil ECU'lar, hosted mantıksal düğümler ve `deos_core` kullanmayan harici düğümler dahil) `DEOS_CMD_SYSTEM_GET_NODE_INFO` (`Service: DEOS_SERVICE_SYSTEM = 0x00`, `Class: DEOS_CLASS_REQUEST = 0x04`, `Cmd: 0x06`) isteğini **handle etmek zorundadır**.
+
+- **İstek kuralları:** Yalnızca **unicast** ve **0 byte** payload ile kabul edilir; broadcast (`0xFE` / `0xFF`) `GET_NODE_INFO` istekleri yoksayılır/reddedilir.
+- **Zephyr / `deos_core` düğümlerinde:** `deos_core` dispatcher'ı (`deos_dispatch.c`) gelen unicast `GET_NODE_INFO` isteklerini otomatik yanıtlar. Ancak düğüm geliştiricisi, `deos_init()` (ve varsa `deos_register_local_node()`) hemen sonrasında **her lokal düğüm için** `deos_set_node_info()` / `deos_set_node_info_for_node()` çağırarak gerçek donanım tipi (`deos_hw_type_t`), firmware sürümü, `git_hash` ve `supported_services` bitmask'ini doldurmak zorundadır (fallback varsayılanlarına bırakılamaz):
+  ```c
+  const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
+                                      (1U << DEOS_SERVICE_<DOMAIN>) |
+                                      (1U << DEOS_SERVICE_DIAGNOSTIC);
+  deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0x00000000U, supported_services);
+  ```
+- **Harici (`deos_core` dışı) düğümler ve wire sözleşmesi:** Yanıt `Class: DEOS_CLASS_RESPONSE (0x05)`, `Service: DEOS_SERVICE_SYSTEM (0x00)`, `Cmd: 0x06` ile **20 byte, packed, Little-Endian** `struct deos_node_info_payload` (`lib/deos_protocol/include/deos/deos_types.h`) formatında dönülmelidir:
+
+| Offset | Boyut | Tip | Alan | Açıklama |
+|---|---|---|---|---|
+| `0` | 1 B | `uint8_t` | `result_code` | `DEOS_RESULT_SUCCESS` (`0x00`) |
+| `1` | 1 B | `uint8_t` | `node_id` | Yanıtı veren mantıksal node ID (`deos_node_id_t`) |
+| `2` | 1 B | `uint8_t` | `hw_type` | `deos_hw_type_t` (`0x01` STM32H5, `0x02` STM32F4, `0x03` LINUX_PC, `0x04` ESP32) |
+| `3` | 1 B | `uint8_t` | `proto_version` | `DEOS_PROTOCOL_VERSION` (`0x12` = v1.2) |
+| `4..6` | 3 B | `uint8_t[3]` | `fw_version_{major,minor,patch}` | Firmware sürümü (`major.minor.patch`) |
+| `7` | 1 B | `uint8_t` | `reserved` | `0x00` (padding) |
+| `8..11` | 4 B | `uint32_t` | `git_hash` | 4 byte Git commit prefix'i (LE) |
+| `12..15` | 4 B | `uint32_t` | `supported_services` | `(1U << DEOS_SERVICE_*)` bitmask'i (LE) |
+| `16..19` | 4 B | `uint32_t` | `uptime_s` | Çalışma süresi, saniye cinsinden (LE) |
+
 ---
 
 ## 4. Eşzamanlılık, Protokol ve Bellek Kuralları
@@ -105,6 +131,7 @@ git diff --check
 
 - [ ] 0 hata, 0 derleyici uyarısı ile derleniyor.
 - [ ] `deos_vehicle_configure_endpoint_state_sources()` çağrılıyor.
+- [ ] Birincil ve varsa tüm hosted düğümler için `deos_set_node_info[_for_node]()` eksiksiz yapılandırıldı (`GET_NODE_INFO` zorunluluğu).
 - [ ] `GET_NODE_INFO`, `PING/PONG`, `GET_STATE`, `SET_STATE`, `SUBSCRIBE(HEARTBEAT)`, `GET_FAULTS`, `CLEAR_FAULTS` doğrulandı.
 - [ ] `main_node` `NodeSupervisor` ile keşif + `SUBSCRIBED` + `STANDBY -> READY` geçişi test edildi.
 - [ ] `AI_CONTEXT.md` (`REPOSITORY_MODEL`, `APPLICATION_SNAPSHOTS`, `snapshot` hash'leri) aynı commit içinde güncellendi.

@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: f5c54a1656a1ebefe51517477166f8a9660779b0
+  firmware: 9a326d11d27f50a0e8c720a9d0d1f70e858a1ac5
   docs: da7e2d52b956cf5506b85e13a3530bdc7f1dc641
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: 1298e296071fd38d176ae281a1291360eb7ec103
@@ -339,7 +339,7 @@ For a new CAN endpoint under `apps/<node>` (see also human checklist in `apps/co
 4. Include `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`, and Zephyr `<zephyr/logging/log.h>`. Never `printf`.
 5. Configure `deos_config` with the exact node ID (`router_enabled=false`, `hosted_nodes_enabled` as needed) and initialize hardware/IWDG before `deos_init`.
 6. Register any hosted nodes (`deos_register_local_node`) **before** `deos_can_transport_init()` and `deos_start()` so CAN-FD hardware RX filters are installed for every local node.
-7. Call `deos_set_node_info[_for_node]()` with accurate `supported_services` bitmask.
+7. **Mandatory `GET_NODE_INFO` (`SYSTEM=0x00`, `REQUEST=0x04`, `Cmd=0x06`, unicast 0 B -> 20 B `deos_node_info_payload` `RESPONSE=0x05`)**: every primary, hosted, and external node must handle it; on `deos_core` nodes, explicitly call `deos_set_node_info[_for_node]()` with accurate `hw_type`, firmware version, `git_hash`, and `supported_services` bitmask (do not leave defaults).
 8. Configure state authorization from the vehicle SSOT via `deos_vehicle_configure_endpoint_state_sources(<node>)` (or `deos_vehicle_configure_all_endpoint_state_sources()` for multi-node boards) — never hand-roll partial allowlists omitting `GROUND_CONTROL`/`TEXTUAL` (causes `SAFE -> STANDBY` deadlock if the node hosts E-STOP).
 9. Register `deos_state_set_callbacks()`: cut actuator outputs immediately on `SAFE`/`FAULT`/`STANDBY`/`CALIBRATING`, and enforce actuation state gating + command-timeout watchdog in `ACTIVE`.
 10. If the node hosts a physical E-STOP button, add it to `DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, use fail-safe GPIO reading (`< 0 -> triggered`), and call `deos_state_trigger_estop()` / `deos_state_release_estop()` (never auto-exit latched `SAFE` on release). All software/hardware errors escalate to `FAULT` (never `SAFE`).
