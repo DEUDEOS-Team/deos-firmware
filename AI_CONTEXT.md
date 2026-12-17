@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 37eb32955578f12bffe39a3be24c13eed8372dee
+  firmware: 7ef30e41739b1cf1789dce287c0e4e481031831c
   docs: ef5a459ba90c1ea06c4c17b883b8a35d67bad536
   deos_core: 3891556815680a9e1915885f7276426de7da48a2
   deos_protocol: 175a729943ad7341780038cfebaabfc37bfe851c
@@ -282,11 +282,11 @@ transport: direct Zephyr CAN API + deos_can_codec + non-blocking interrupt-drive
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 bridge_uart: cdc_acm_uart0 on zephyr_udc0 (alias bridge-uart); ST-Link USART3 kept for Zephyr LOG_* console
 sd_storage: FATFS over SPI1 (Arduino D10-D13, zephyr,sdhc-spi-slot), appends to /SD:/deos_log.jsonl across reboots and auto-converts /SD:/import.csv -> JSONL on boot
-wire_format: "[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi] with crc16_itu_t(0xFFFF, ...)"
+wire_format: "[0xAA][0x55][Flag (1B)][Len (1B)][universal_frame (9+N)][crc_lo][crc_hi] with crc16_itu_t(0xFFFF, [Flag, Len, ...]) (DEOS Linker / LoRa L2 compatible)"
 web_ui: tools/can_diagnostics_web/ (Web Serial API dashboard + .jsonl/.csv import, conversion & replay)
 ```
 
-Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][universal_frame (9+N)][crc_lo][crc_hi]` from CDC ACM RX, validates `payload_len <= DEOS_MAX_PAYLOAD_LEN` and CRC-16, decodes via `deos_frame_decode`, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`. An optional non-blocking `sd_logger` thread (`src/sd_logger.c`) converts any `/SD:/import.csv` into JSONL on boot (logging imported rows and renaming to `import.csv.done`), writes a `session_start` marker, and appends both `rx` and `tx` DEOS frames as JSONL lines to `/SD:/deos_log.jsonl`.
+Captures all 29-bit extended-ID CAN-FD frames via a promiscuous RX filter in `CAN_MODE_FD`, queues frames in ISR (`K_NO_WAIT`), decodes DEOS messages with `deos_can_decode_frame`, re-encodes them with `deos_frame_encode`, and streams CRC-16/CCITT-FALSE (`crc16_itu_t`) framed Universal Frames (`Flag=0x00`) over non-blocking interrupt-driven User USB CDC ACM (`ring_buf`). A dedicated `host_rx` thread parses `[0xAA][0x55][Flag][Len][Payload][crc_lo][crc_hi]` from CDC ACM RX, validates `Len <= DEOS_UNIVERSAL_FRAME_MAX_LEN` and CRC-16 over `[Flag, Len, Payload]`, automatically replies with a `Flag=0x02` L2 ACK (`acked_crc`) when `Flag=0x01`, ignores incoming `Flag=0x02` ACKs, decodes via `deos_frame_decode`, normalizes `DEOS_NODE_GROUND_CONTROL (0x02)` sources to `DEOS_NODE_DIAG_TOOL (0xF0)` for CAN-FD authorization/routing compatibility, encodes via `deos_can_encode_frame`, and transmits on CAN-FD via `can_send`. An optional non-blocking `sd_logger` thread (`src/sd_logger.c`) converts any `/SD:/import.csv` into JSONL on boot (logging imported rows and renaming to `import.csv.done`), writes a `session_start` marker, and appends both `rx` and `tx` DEOS frames as JSONL lines to `/SD:/deos_log.jsonl`.
 
 ### diagnosis_active_node
 
@@ -299,7 +299,7 @@ active_subscriptions: "DEOS_NODE_IMU (0x13) -> SENSORS/IMU_DATA (100 ms interval
 fault_queries: "On-command DIAGNOSTIC/GET_FAULTS (0x02): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
 ```
 
-Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x06)` / `GET_FAULTS (0x02)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `GET_FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `GET_FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU_DATA` telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. On boot (500 ms delay) and every 5 s via `k_work_delayable` (`sysworkq`, 2048 B stack), it transmits a `SYSTEM/SUBSCRIBE` (`REQUEST`) to `DEOS_NODE_IMU (0x13)` for `SENSORS/IMU_DATA` (100 ms / 10 Hz, 10 s lease TTL). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x06)` / `GET_FAULTS (0x02)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `GET_FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `GET_FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU_DATA` telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
 
 ### steering
 

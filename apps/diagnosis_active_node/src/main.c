@@ -26,8 +26,12 @@ LOG_MODULE_REGISTER(diagnosis_active_node, LOG_LEVEL_INF);
 #define CAN_RX_QUEUE_SIZE            32
 #define UART_MAGIC_1                 0xAA
 #define UART_MAGIC_2                 0x55
+#define BRIDGE_FLAG_NONE             0x00U
+#define BRIDGE_FLAG_ACK_REQ          0x01U
+#define BRIDGE_FLAG_IS_ACK           0x02U
+#define BRIDGE_WIRE_OVERHEAD         6U
 #define DEOS_UNIVERSAL_FRAME_MAX_LEN (DEOS_UNIVERSAL_HEADER_SIZE + DEOS_MAX_PAYLOAD_LEN)
-#define BRIDGE_WIRE_MAX_LEN          (2 + DEOS_UNIVERSAL_FRAME_MAX_LEN + 2)
+#define BRIDGE_WIRE_MAX_LEN          (BRIDGE_WIRE_OVERHEAD + DEOS_UNIVERSAL_FRAME_MAX_LEN)
 #define BRIDGE_TX_RING_SIZE          2048
 #define BRIDGE_RX_RING_SIZE          1024
 #define HOST_RX_THREAD_STACK_SIZE    2048
@@ -128,26 +132,31 @@ static void bridge_uart_isr(const struct device *dev, void *user_data)
 }
 
 /*
- * Non-blocking framed TX over USB CDC ACM:
- * Wire format: [0xAA][0x55][universal_frame (9 + N bytes)][crc_lo][crc_hi]
- * where crc = crc16_itu_t(0xFFFF, universal_frame, len) (little-endian).
+ * Non-blocking framed TX over USB CDC ACM (DEOS Linker / LoRa L2 compatible):
+ * Wire format: [0xAA][0x55][Flag: 1B][Length: 1B][Payload: Length B][crc_lo][crc_hi]
+ * where crc = crc16_itu_t(0xFFFF, [Flag, Length, Payload], 2 + len) (little-endian).
  */
-static int send_frame_uart(const uint8_t *universal_frame, size_t len)
+static int send_bridge_packet_uart(uint8_t flag, const uint8_t *payload, size_t len)
 {
-    if (!universal_frame || len < DEOS_UNIVERSAL_HEADER_SIZE || len > DEOS_UNIVERSAL_FRAME_MAX_LEN)
+    if (len > DEOS_UNIVERSAL_FRAME_MAX_LEN || (len > 0U && !payload))
     {
         return -EINVAL;
     }
 
     uint8_t wire[BRIDGE_WIRE_MAX_LEN];
-    uint16_t crc = crc16_itu_t(0xFFFF, universal_frame, len);
-    size_t wire_len = 2 + len + 2;
-
     wire[0] = UART_MAGIC_1;
     wire[1] = UART_MAGIC_2;
-    memcpy(&wire[2], universal_frame, len);
-    wire[2 + len] = (uint8_t)(crc & 0xFF);
-    wire[2 + len + 1] = (uint8_t)((crc >> 8) & 0xFF);
+    wire[2] = flag;
+    wire[3] = (uint8_t)len;
+    if (len > 0U)
+    {
+        memcpy(&wire[4], payload, len);
+    }
+
+    uint16_t crc = crc16_itu_t(0xFFFFU, &wire[2], 2U + len);
+    size_t wire_len = BRIDGE_WIRE_OVERHEAD + len;
+    wire[4U + len] = (uint8_t)(crc & 0xFFU);
+    wire[5U + len] = (uint8_t)((crc >> 8) & 0xFFU);
 
     /* Ensure whole-frame atomicity so a full ring buffer never writes a partial frame */
     unsigned int key = irq_lock();
@@ -162,6 +171,24 @@ static int send_frame_uart(const uint8_t *universal_frame, size_t len)
 
     uart_irq_tx_enable(uart_bridge);
     return 0;
+}
+
+static int send_frame_uart(const uint8_t *universal_frame, size_t len)
+{
+    if (!universal_frame || len < DEOS_UNIVERSAL_HEADER_SIZE || len > DEOS_UNIVERSAL_FRAME_MAX_LEN)
+    {
+        return -EINVAL;
+    }
+    return send_bridge_packet_uart(BRIDGE_FLAG_NONE, universal_frame, len);
+}
+
+static int send_ack_uart(uint16_t acked_crc)
+{
+    uint8_t ack_payload[2] = {
+        (uint8_t)(acked_crc & 0xFFU),
+        (uint8_t)((acked_crc >> 8) & 0xFFU),
+    };
+    return send_bridge_packet_uart(BRIDGE_FLAG_IS_ACK, ack_payload, sizeof(ack_payload));
 }
 
 /*
@@ -389,7 +416,8 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
 typedef enum {
     RX_STATE_MAGIC_1 = 0,
     RX_STATE_MAGIC_2,
-    RX_STATE_HEADER,
+    RX_STATE_FLAG,
+    RX_STATE_LENGTH,
     RX_STATE_PAYLOAD,
     RX_STATE_CRC_LO,
     RX_STATE_CRC_HI,
@@ -397,8 +425,9 @@ typedef enum {
 
 /*
  * Host (USB CDC ACM) -> CAN-FD bridge thread:
- * Parses [0xAA][0x55][universal_frame (9 + N)][crc_lo][crc_hi], validates
- * payload_len <= DEOS_MAX_PAYLOAD_LEN and CRC-16/CCITT-FALSE, then transmits on CAN-FD.
+ * Parses [0xAA][0x55][Flag: 1B][Length: 1B][Payload: Length B][crc_lo][crc_hi],
+ * verifies CRC-16/CCITT-FALSE over [Flag, Length, Payload], replies with Flag=0x02
+ * ACK when Flag=0x01, normalizes GROUND_CONTROL -> DIAG_TOOL for CAN-FD, and transmits.
  */
 static void host_rx_thread_fn(void *p1, void *p2, void *p3)
 {
@@ -409,7 +438,8 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
     host_rx_state_t state = RX_STATE_MAGIC_1;
     uint8_t frame_buf[DEOS_UNIVERSAL_FRAME_MAX_LEN];
     size_t frame_pos = 0;
-    size_t expected_len = 0;
+    uint8_t rx_flag = 0;
+    uint8_t rx_len = 0;
     uint8_t crc_lo = 0;
 
     deos_message_t msg;
@@ -440,8 +470,7 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
             case RX_STATE_MAGIC_2:
                 if (b == UART_MAGIC_2)
                 {
-                    frame_pos = 0;
-                    state = RX_STATE_HEADER;
+                    state = RX_STATE_FLAG;
                 }
                 else if (b != UART_MAGIC_1)
                 {
@@ -449,33 +478,33 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
                 }
                 break;
 
-            case RX_STATE_HEADER:
-                frame_buf[frame_pos++] = b;
-                if (frame_pos == DEOS_UNIVERSAL_HEADER_SIZE)
+            case RX_STATE_FLAG:
+                rx_flag = b;
+                state = RX_STATE_LENGTH;
+                break;
+
+            case RX_STATE_LENGTH:
+                rx_len = b;
+                frame_pos = 0;
+                if (rx_len > DEOS_UNIVERSAL_FRAME_MAX_LEN)
                 {
-                    uint8_t payload_len = frame_buf[DEOS_UF_LEN_OFFSET];
-                    if (payload_len > DEOS_MAX_PAYLOAD_LEN)
-                    {
-                        LOG_WRN("Host RX invalid payload_len: %u (max %u)",
-                                payload_len, DEOS_MAX_PAYLOAD_LEN);
-                        state = (b == UART_MAGIC_1) ? RX_STATE_MAGIC_2 : RX_STATE_MAGIC_1;
-                    }
-                    else if (payload_len == 0)
-                    {
-                        expected_len = DEOS_UNIVERSAL_HEADER_SIZE;
-                        state = RX_STATE_CRC_LO;
-                    }
-                    else
-                    {
-                        expected_len = DEOS_UNIVERSAL_HEADER_SIZE + payload_len;
-                        state = RX_STATE_PAYLOAD;
-                    }
+                    LOG_WRN("Host RX invalid frame length: %u (max %u)",
+                            rx_len, (unsigned)DEOS_UNIVERSAL_FRAME_MAX_LEN);
+                    state = (b == UART_MAGIC_1) ? RX_STATE_MAGIC_2 : RX_STATE_MAGIC_1;
+                }
+                else if (rx_len == 0U)
+                {
+                    state = RX_STATE_CRC_LO;
+                }
+                else
+                {
+                    state = RX_STATE_PAYLOAD;
                 }
                 break;
 
             case RX_STATE_PAYLOAD:
                 frame_buf[frame_pos++] = b;
-                if (frame_pos >= expected_len)
+                if (frame_pos >= rx_len)
                 {
                     state = RX_STATE_CRC_LO;
                 }
@@ -489,57 +518,88 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
             case RX_STATE_CRC_HI:
             {
                 uint16_t rx_crc = (uint16_t)crc_lo | ((uint16_t)b << 8);
-                uint16_t calc_crc = crc16_itu_t(0xFFFF, frame_buf, expected_len);
+                uint8_t hdr[2] = { rx_flag, rx_len };
+                uint16_t calc_crc = crc16_itu_t(0xFFFFU, hdr, sizeof(hdr));
+                if (rx_len > 0U)
+                {
+                    calc_crc = crc16_itu_t(calc_crc, frame_buf, rx_len);
+                }
+
                 if (calc_crc != rx_crc)
                 {
-                    LOG_WRN("Host RX CRC mismatch: rx=0x%04X calc=0x%04X", rx_crc, calc_crc);
-                }
-                else if (deos_frame_decode(frame_buf, expected_len, &msg) != 0)
-                {
-                    LOG_WRN("Host RX deos_frame_decode failed (len=%u)", (unsigned)expected_len);
-                }
-                else if (msg.message_class == DEOS_CLASS_REQUEST &&
-                         msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                         msg.command == DEOS_CMD_DIAG_GET_FAULTS &&
-                         (msg.destination == DEOS_NODE_CAN_BROADCAST ||
-                          msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
-                          msg.destination == DIAG_LOCAL_NODE_ID))
-                {
-                    /*
-                     * On-command all-node fault sweep: expand broadcast GET_FAULTS
-                     * into staggered unicast GET_FAULTS requests per ICD_Fault_Management.
-                     */
-                    trigger_fault_sweep_all();
-                }
-                else if (msg.message_class == DEOS_CLASS_REQUEST &&
-                         msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                         msg.command == DEOS_CMD_DIAG_GET_FAULTS)
-                {
-                    /* On-command single-node GET_FAULTS (normalize source to DIAG_TOOL & mirror) */
-                    msg.source = DIAG_LOCAL_NODE_ID;
-                    if (send_deos_message_can(&msg) == 0)
-                    {
-                        LOG_INF("Host GET_FAULTS -> 0x%02X (%s)",
-                                msg.destination, deos_node_name(msg.destination));
-                    }
-                }
-                else if (deos_can_encode_frame(&msg, &tx_frame) != 0)
-                {
-                    LOG_WRN("Host RX deos_can_encode_frame failed");
+                    LOG_WRN("Host RX CRC mismatch: rx=0x%04X calc=0x%04X flag=0x%02X len=%u",
+                            rx_crc, calc_crc, rx_flag, rx_len);
                 }
                 else
                 {
-                    int ret = can_send(can_dev, &tx_frame, K_MSEC(50), NULL, NULL);
-                    if (ret != 0)
+                    if (rx_flag == BRIDGE_FLAG_ACK_REQ)
                     {
-                        LOG_WRN("CAN TX failed: %d", ret);
+                        (void)send_ack_uart(rx_crc);
+                    }
+
+                    if (rx_flag == BRIDGE_FLAG_IS_ACK)
+                    {
+                        /* L2 ACK consumed; do not decode or forward to CAN */
+                    }
+                    else if (rx_len < DEOS_UNIVERSAL_HEADER_SIZE)
+                    {
+                        LOG_WRN("Host RX frame too short (len=%u)", rx_len);
+                    }
+                    else if (deos_frame_decode(frame_buf, rx_len, &msg) != 0)
+                    {
+                        LOG_WRN("Host RX deos_frame_decode failed (len=%u)", rx_len);
                     }
                     else
                     {
-                        sd_logger_enqueue(&msg, true);
-                        LOG_DBG("HOST->CAN | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X len=%u",
-                                msg.source, msg.destination, msg.message_class,
-                                msg.service, msg.command, msg.payload_len);
+                        if (msg.source == DEOS_NODE_GROUND_CONTROL)
+                        {
+                            msg.source = DIAG_LOCAL_NODE_ID;
+                        }
+
+                        if (msg.message_class == DEOS_CLASS_REQUEST &&
+                            msg.service == DEOS_SERVICE_DIAGNOSTIC &&
+                            msg.command == DEOS_CMD_DIAG_GET_FAULTS &&
+                            (msg.destination == DEOS_NODE_CAN_BROADCAST ||
+                             msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
+                             msg.destination == DIAG_LOCAL_NODE_ID))
+                        {
+                            /*
+                             * On-command all-node fault sweep: expand broadcast GET_FAULTS
+                             * into staggered unicast GET_FAULTS requests per ICD_Fault_Management.
+                             */
+                            trigger_fault_sweep_all();
+                        }
+                        else if (msg.message_class == DEOS_CLASS_REQUEST &&
+                                 msg.service == DEOS_SERVICE_DIAGNOSTIC &&
+                                 msg.command == DEOS_CMD_DIAG_GET_FAULTS)
+                        {
+                            /* On-command single-node GET_FAULTS (normalize source to DIAG_TOOL & mirror) */
+                            msg.source = DIAG_LOCAL_NODE_ID;
+                            if (send_deos_message_can(&msg) == 0)
+                            {
+                                LOG_INF("Host GET_FAULTS -> 0x%02X (%s)",
+                                        msg.destination, deos_node_name(msg.destination));
+                            }
+                        }
+                        else if (deos_can_encode_frame(&msg, &tx_frame) != 0)
+                        {
+                            LOG_WRN("Host RX deos_can_encode_frame failed");
+                        }
+                        else
+                        {
+                            int ret = can_send(can_dev, &tx_frame, K_MSEC(50), NULL, NULL);
+                            if (ret != 0)
+                            {
+                                LOG_WRN("CAN TX failed: %d", ret);
+                            }
+                            else
+                            {
+                                sd_logger_enqueue(&msg, true);
+                                LOG_DBG("HOST->CAN | src=0x%02X dst=0x%02X cls=%u svc=0x%02X cmd=0x%02X len=%u",
+                                        msg.source, msg.destination, msg.message_class,
+                                        msg.service, msg.command, msg.payload_len);
+                            }
+                        }
                     }
                 }
                 state = RX_STATE_MAGIC_1;

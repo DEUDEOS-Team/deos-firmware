@@ -17,7 +17,7 @@ import {
   bytesToHex,
   encodeUniversalFrame,
   wrapUartFrame,
-} from './deos_protocol.js?v=2';
+} from './deos_protocol.js?v=3';
 
 function invertMap(obj) {
   const out = new Map();

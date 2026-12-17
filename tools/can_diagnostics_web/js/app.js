@@ -21,9 +21,9 @@ import {
   priorityInfo,
   serviceName,
   stateName,
-} from './deos_protocol.js?v=2';
-import { DeosBusSimulator } from './simulator.js?v=2';
-import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=2';
+} from './deos_protocol.js?v=3';
+import { DeosBusSimulator } from './simulator.js?v=3';
+import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=3';
 
 const MAX_PACKETS = 1500;
 const MAX_VISIBLE_ROWS = 400;
@@ -592,7 +592,7 @@ function renderInspector(rec) {
 
   addSection('Payload Hex', el('pre', 'hex-box', m.payloadLen > 0 ? bytesToHex(m.payload) : '(empty)'));
   addSection(
-    `UART Wire Frame (${rec.wireBytes.length} B · ${rec.crcVariant})`,
+    `UART Wire Frame (${rec.wireBytes.length} B · flag=${hex(rec.flag)} · ${rec.crcVariant})`,
     el('pre', 'hex-box', bytesToHex(rec.wireBytes)),
   );
 }

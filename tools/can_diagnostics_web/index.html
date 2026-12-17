@@ -380,14 +380,14 @@
           <div><dt>Host Bridge (User USB)</dt><dd>USB CDC ACM (<code>zephyr_udc0</code> / <code>PA11-PA12</code>) on NUCLEO-H563ZI &amp; NUCLEO-H7A3ZI-Q</dd></div>
           <div><dt>microSD Logger (SPI1)</dt><dd>Arduino <code>D10</code> (CS/PD14), <code>D11</code> (MOSI), <code>D12</code> (MISO), <code>D13</code> (SCK/PA5) &rarr; appends <code>/SD:/deos_log.jsonl</code> (auto-converts <code>/SD:/import.csv</code> on boot)</dd></div>
           <div><dt>CAN-FD (FDCAN1)</dt><dd><code>PD0</code> (RX), <code>PD1</code> (TX) &mdash; 500k nominal / 2M data (bidirectional active mode)</dd></div>
-          <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
-          <div><dt>CRC-16</dt><dd>CRC-16/CCITT-FALSE (<code>crc16_itu_t(0xFFFF, universal_frame, 9+N)</code>, little-endian).</dd></div>
+          <div><dt>Wire Envelope</dt><dd><code>[0xAA] [0x55] [Flag (1B)] [Length (1B)] [Universal Frame (9+N)] [CRC_LO] [CRC_HI]</code></dd></div>
+          <div><dt>CRC-16</dt><dd>CRC-16/CCITT-FALSE (<code>crc16_itu_t(0xFFFF, [flag, len, universal_frame])</code>, little-endian) &mdash; DEOS Linker / LoRa L2 compatible.</dd></div>
         </dl>
         <p class="muted-text">Note: Web Serial requires Chrome or Edge served from <code>http://localhost</code> (e.g. <code>python3 -m http.server 8080</code>).</p>
       </div>
     </div>
   </dialog>
 
-  <script type="module" src="./js/app.js?v=2"></script>
+  <script type="module" src="./js/app.js?v=3"></script>
 </body>
 </html>
