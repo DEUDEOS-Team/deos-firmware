@@ -15,6 +15,17 @@ struct DeferredTickAction {
     int64_t recovery_window_ms = 0;
 };
 
+uint16_t ecu_timeout_fault_id(deos_node_id_t node_id) {
+    switch (node_id) {
+    case DEOS_NODE_TRACTION: return DEOS_FAULT_ECU_TIMEOUT_TRACTION;
+    case DEOS_NODE_STEERING: return DEOS_FAULT_ECU_TIMEOUT_STEERING;
+    case DEOS_NODE_BRAKE:    return DEOS_FAULT_ECU_TIMEOUT_BRAKE;
+    case DEOS_NODE_BMS_MAIN: return DEOS_FAULT_ECU_TIMEOUT_BMS_MAIN;
+    case DEOS_NODE_BMS_AUX:  return DEOS_FAULT_ECU_TIMEOUT_BMS_AUX;
+    default:                 return DEOS_FAULT_COMMUNICATION_TIMEOUT;
+    }
+}
+
 } // namespace
 
 NodeSupervisor::NodeSupervisor() {
@@ -352,19 +363,14 @@ void NodeSupervisor::tick() {
         break;
 
     case AutonomyLinkMonitor::TickAction::RAISE_MANUAL_ERROR:
-        /* Never overwrite an already-active CRITICAL fault slot */
-        if (!deos_fault_has_active_critical()) {
-            LOG_ERR("[AUTONOMY] ROS_BRIDGE link absent >%lld ms in MANUAL mode (non-critical ERROR)",
-                    static_cast<long long>(autonomy_ev.applied_timeout_ms));
-            deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_ERROR);
-        }
+        LOG_ERR("[AUTONOMY] ROS_BRIDGE link absent >%lld ms in MANUAL mode (non-critical ERROR)",
+                static_cast<long long>(autonomy_ev.applied_timeout_ms));
+        deos_fault_raise(DEOS_FAULT_AUTONOMY_LINK_ABSENT, DEOS_FAULT_SEVERITY_ERROR);
         break;
 
     case AutonomyLinkMonitor::TickAction::CLEAR_MANUAL_ERROR:
-        if (!deos_fault_has_active_critical()) {
-            (void)deos_fault_set_inactive(DEOS_FAULT_AUTONOMY_TIMEOUT);
-            LOG_INF("[AUTONOMY] ROS_BRIDGE link restored -> DEOS_FAULT_AUTONOMY_TIMEOUT INACTIVE");
-        }
+        (void)deos_fault_set_inactive(DEOS_FAULT_AUTONOMY_LINK_ABSENT);
+        LOG_INF("[AUTONOMY] ROS_BRIDGE link restored -> DEOS_FAULT_AUTONOMY_LINK_ABSENT INACTIVE");
         break;
 
     case AutonomyLinkMonitor::TickAction::NONE:
@@ -390,11 +396,11 @@ void NodeSupervisor::tick() {
                     deos_node_name(actions[i].node_id), actions[i].node_id,
                     static_cast<long long>(actions[i].recovery_window_ms));
             /*
-             * Raises CRITICAL fault -> deos_core automatically transitions MAIN_STM32 to FAULT
-             * (never SAFE) and emits PRIO_EMERGENCY GLOBAL_BROADCAST SET_STATE(FAULT).
-             * Operator must CLEAR_FAULTS before returning to STANDBY.
+             * Raises node-specific CRITICAL fault -> deos_core automatically transitions
+             * MAIN_STM32 to FAULT (never SAFE) and emits PRIO_EMERGENCY GLOBAL_BROADCAST
+             * SET_STATE(FAULT). Operator must CLEAR_FAULTS before returning to STANDBY.
              */
-            deos_fault_raise(DEOS_FAULT_COMMUNICATION_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_fault_raise(ecu_timeout_fault_id(actions[i].node_id), DEOS_FAULT_SEVERITY_CRITICAL);
             break;
 
         case EcuSession::TickAction::NONE:

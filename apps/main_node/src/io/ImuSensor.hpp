@@ -38,7 +38,7 @@ private:
 
     IImuDriver &driver_;
     mutable struct k_mutex cal_lock_{};
-    atomic_t hw_fault_active_ = ATOMIC_INIT(0);
+    atomic_t active_hw_fault_id_ = ATOMIC_INIT(0);
     CalData active_cal_ = {};
     CalData pending_cal_ = {};
 

@@ -50,17 +50,28 @@ ImuSensor::ImuSensor(IImuDriver &driver) : driver_(driver) {
 int ImuSensor::read_compensated_sample(struct deos_sensor_imu_payload &out) {
     const int rc = driver_.read_sample(out);
     if (rc != 0) {
-        if (atomic_cas(&hw_fault_active_, 0, 1)) {
-            LOG_ERR("IMU hardware read failed (%d); telemetry unavailable", rc);
-            deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_COMMUNICATION_TIMEOUT,
-                                      DEOS_FAULT_SEVERITY_ERROR);
+        const uint16_t fault_id = driver_.last_fault_id();
+        const atomic_val_t prev = atomic_set(&active_hw_fault_id_, static_cast<atomic_val_t>(fault_id));
+        if (prev != static_cast<atomic_val_t>(fault_id)) {
+            if (prev != 0) {
+                deos_fault_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
+            }
+            LOG_ERR("IMU hardware read failed (%d); raising 0x%04X", rc, fault_id);
+            deos_fault_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_FAULT_SEVERITY_ERROR);
         }
         return rc;
     }
 
-    if (atomic_cas(&hw_fault_active_, 1, 0)) {
+    const atomic_val_t prev = atomic_set(&active_hw_fault_id_, 0);
+    if (prev != 0) {
         LOG_INF("IMU hardware communication recovered");
-        deos_fault_set_inactive_for_node(DEOS_NODE_IMU, DEOS_FAULT_COMMUNICATION_TIMEOUT);
+        deos_fault_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
+        if (!driver_.has_magnetometer()) {
+            deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND,
+                                      DEOS_FAULT_SEVERITY_WARNING);
+        } else {
+            deos_fault_set_inactive_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND);
+        }
         if (deos_state_get_for_node(DEOS_NODE_IMU) == DEOS_STATE_INIT) {
             (void)deos_state_set_for_node(DEOS_NODE_IMU, DEOS_STATE_STANDBY);
         }
@@ -127,7 +138,7 @@ int ImuSensor::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
     const int rc = self->driver_.read_sample(raw);
     if (rc != 0) {
         LOG_ERR("IMU_STATIC_BIAS aborted: sensor read failed (%d)", rc);
-        *out_fault_id = DEOS_FAULT_COMMUNICATION_TIMEOUT;
+        *out_fault_id = self->driver_.last_fault_id();
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -272,14 +283,18 @@ void ImuSensor::init() {
     /* Probe and configure physical GY-85 IMU hardware over I2C */
     const int hw_rc = driver_.init();
     if (hw_rc == 0) {
-        atomic_set(&hw_fault_active_, 0);
+        atomic_set(&active_hw_fault_id_, 0);
+        if (!driver_.has_magnetometer()) {
+            deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND,
+                                      DEOS_FAULT_SEVERITY_WARNING);
+        }
         /* IMU owns its own boot lifecycle: INIT -> STANDBY once hardware & NVS init succeed */
         (void)deos_state_set_for_node(DEOS_NODE_IMU, DEOS_STATE_STANDBY);
     } else {
-        atomic_set(&hw_fault_active_, 1);
-        LOG_ERR("IMU hardware init failed (%d); DEOS_NODE_IMU remains in INIT until sensor recovers",
-                hw_rc);
-        deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_COMMUNICATION_TIMEOUT,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        const uint16_t fault_id = driver_.last_fault_id();
+        atomic_set(&active_hw_fault_id_, static_cast<atomic_val_t>(fault_id));
+        LOG_ERR("IMU hardware init failed (%d, fault=0x%04X); DEOS_NODE_IMU remains in INIT until sensor recovers",
+                hw_rc, fault_id);
+        deos_fault_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_FAULT_SEVERITY_ERROR);
     }
 }

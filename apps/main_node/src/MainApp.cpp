@@ -93,6 +93,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
 #endif
         if (!node_supervisor_.are_all_critical_nodes_ready()) {
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
+            deos_fault_raise(DEOS_FAULT_ARMING_BLOCKED_ECU_NOT_READY, DEOS_FAULT_SEVERITY_WARNING);
             return -EACCES;
         }
     }

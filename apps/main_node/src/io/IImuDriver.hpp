@@ -24,6 +24,16 @@ public:
     virtual bool is_ready() const = 0;
 
     /**
+     * @brief True if an on-board magnetometer was detected during initialization.
+     */
+    virtual bool has_magnetometer() const { return true; }
+
+    /**
+     * @brief Most recent root-cause DEOS_FAULT_IMU_* identifier (or END_OF_LIST if healthy).
+     */
+    virtual uint16_t last_fault_id() const { return DEOS_FAULT_IMU_READ_FAILED; }
+
+    /**
      * @brief Read one uncompensated physical sample scaled into DEOS ICD units.
      *
      * Output units (deos_sensor_imu_payload):

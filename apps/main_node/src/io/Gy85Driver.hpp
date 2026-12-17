@@ -26,6 +26,8 @@ public:
 
     int init() override;
     bool is_ready() const override;
+    bool has_magnetometer() const override;
+    uint16_t last_fault_id() const override;
     int read_sample(struct deos_sensor_imu_payload &out) override;
 
 private:
@@ -51,6 +53,8 @@ private:
     const struct device *i2c_dev_ = nullptr;
     mutable struct k_mutex io_lock_{};
     atomic_t ready_ = ATOMIC_INIT(0);
+    atomic_t mag_present_ = ATOMIC_INIT(0);
+    atomic_t last_fault_id_ = ATOMIC_INIT(DEOS_FAULT_ID_END_OF_LIST);
     MagType mag_type_ = MagType::NONE;
     uint32_t consecutive_errors_ = 0U;
     uint32_t mag_consecutive_errors_ = 0U;

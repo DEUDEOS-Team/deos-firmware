@@ -247,7 +247,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                     deos_node_name(msg->destination), msg->destination,
                     deos_service_name(msg->service),
                     deos_command_name(msg->service, msg->command), msg->command);
-            deos_fault_raise(DEOS_FAULT_ROUTER_ACCESS_DENIED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_fault_raise(DEOS_FAULT_AUTONOMY_CMD_IN_MANUAL, DEOS_FAULT_SEVERITY_WARNING);
         }
     }
 
