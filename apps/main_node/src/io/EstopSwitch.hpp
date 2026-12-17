@@ -29,6 +29,11 @@ public:
     bool is_ready() const { return ready_; }
 
     /**
+     * @brief True if EXTI interrupt setup failed and E-STOP fell back to polling.
+     */
+    bool is_polling_fallback() const { return polling_fallback_; }
+
+    /**
      * @brief Read live physical E-STOP switch state (fail-safe: returns true on uninitialized/read error).
      */
     bool is_triggered() const;
@@ -47,5 +52,6 @@ private:
     struct gpio_callback cb_data_{};
     struct k_sem edge_sem_{};
     bool ready_ = false;
+    bool polling_fallback_ = false;
     mutable atomic_t read_fault_logged_ = ATOMIC_INIT(0);
 };

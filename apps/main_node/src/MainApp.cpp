@@ -61,6 +61,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
             LOG_WRN("ROS_BRIDGE %s -> %s rejected in mode %s (AUTONOMOUS mode required)",
                     deos_state_name(current_state), deos_state_name(requested_state),
                     ModeManager::mode_name(mode_manager_.get_mode()));
+            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
             return -EACCES;
         }
         if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
@@ -68,6 +69,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
              requested_state == DEOS_STATE_STANDBY)) {
             LOG_WRN("ROS_BRIDGE not permitted for %s -> %s (operator action required)",
                     deos_state_name(current_state), deos_state_name(requested_state));
+            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
             return -EACCES;
         }
     }
@@ -76,6 +78,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (!estop_coordinator_.allows_state_transition(current_state, requested_state)) {
         LOG_WRN("Transition %s -> %s rejected: physical E-STOP interlock is active",
                 deos_state_name(current_state), deos_state_name(requested_state));
+        deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
         return -EACCES;
     }
 
@@ -83,11 +86,13 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
         if (mode_manager_.get_mode() == DEOS_MODE_SERVICE) {
             LOG_WRN("STANDBY -> READY rejected in SERVICE mode (switch mode before arming)");
+            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
             return -EACCES;
         }
 #if defined(CONFIG_WATCHDOG)
         if (!hw_watchdog_.is_active()) {
             LOG_ERR("STANDBY -> READY rejected: hardware IWDG is not active");
+            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_ERROR);
             return -EACCES;
         }
 #endif
@@ -102,6 +107,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (current_state == DEOS_STATE_READY && requested_state == DEOS_STATE_ACTIVE) {
         if (mode_manager_.is_autonomous_mode() && !node_supervisor_.is_autonomy_link_alive()) {
             LOG_WRN("READY -> ACTIVE rejected in AUTONOMOUS mode: ROS_BRIDGE link not alive");
+            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
             return -EACCES;
         }
     }
@@ -189,6 +195,7 @@ int MainApp::init() {
     const int storage_rc = deos_storage_init();
     if (storage_rc != 0) {
         LOG_WRN("DEOS NVS storage init returned %d (calibration persistence degraded)", storage_rc);
+        deos_fault_raise(DEOS_FAULT_LOCAL_STORAGE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
     }
 
     /* Register subsystem handlers before starting transports or core */

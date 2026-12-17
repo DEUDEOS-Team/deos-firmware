@@ -1,6 +1,7 @@
 #include "ModeManager.hpp"
 #include "../network/AccessPolicy.hpp"
 
+#include <deos/deos_fault.h>
 #include <deos/deos_frame.h>
 #include <deos/deos_state.h>
 #include <errno.h>
@@ -57,6 +58,7 @@ int ModeManager::set_mode(deos_mode_t new_mode, deos_node_id_t requester) {
         LOG_WRN("SET_MODE(%s) from %s (0x%02X) rejected in state %s (must be STANDBY/SAFE/FAULT)",
                 mode_name(new_mode), deos_node_name(requester), requester,
                 deos_state_name(cur_state));
+        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
         return -EACCES;
     }
 
@@ -124,6 +126,7 @@ int ModeManager::handle_set_mode(const deos_message_t *msg) {
     if (AccessPolicy::role_of(msg->source) != AccessPolicy::Role::OPERATOR) {
         LOG_WRN("SET_MODE from unauthorized source %s (0x%02X) rejected",
                 deos_node_name(msg->source), msg->source);
+        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
         if (!is_broadcast) {
             deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0U);
         }
@@ -133,6 +136,7 @@ int ModeManager::handle_set_mode(const deos_message_t *msg) {
     if (msg->payload_len != 1U) {
         LOG_WRN("SET_MODE invalid payload len: %u (from %s 0x%02X)",
                 msg->payload_len, deos_node_name(msg->source), msg->source);
+        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
         if (!is_broadcast) {
             deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0U);
         }
@@ -144,6 +148,7 @@ int ModeManager::handle_set_mode(const deos_message_t *msg) {
         LOG_WRN("SET_MODE out-of-range value 0x%02X (from %s 0x%02X)",
                 static_cast<unsigned int>(msg->payload[0]),
                 deos_node_name(msg->source), msg->source);
+        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
         if (!is_broadcast) {
             deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0U);
         }

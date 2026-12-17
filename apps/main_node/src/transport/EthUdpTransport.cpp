@@ -57,6 +57,7 @@ void EthUdpTransport::tx_thread() {
         const int encoded_len = deos_frame_encode(&msg, tx_buf + 1, sizeof(tx_buf) - 1U);
         if (encoded_len <= 0) {
             LOG_ERR("%s failed to encode universal frame: %d", cfg_.label, encoded_len);
+            deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
             continue;
         }
 
@@ -94,6 +95,7 @@ void EthUdpTransport::rx_thread() {
                 continue;
             }
             LOG_ERR("%s UDP recv failed: %d", cfg_.label, errno);
+            deos_fault_raise(DEOS_FAULT_ETH_RX_RECV_FAILED, DEOS_FAULT_SEVERITY_ERROR);
             k_msleep(200);
             continue;
         }

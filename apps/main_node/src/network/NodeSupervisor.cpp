@@ -163,6 +163,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     if (decision.escalate_fault) {
         LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Critical ECU %s (0x%02X) reported FAULT -> FAULT",
                 deos_node_name(node_id), node_id);
+        deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
         deos_state_set(DEOS_STATE_FAULT);
         return;
     }
@@ -170,6 +171,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     if (decision.escalate_safe) {
         LOG_ERR("!!! REMOTE E-STOP ESCALATION !!! E-STOP owner %s (0x%02X) reported SAFE -> SAFE",
                 deos_node_name(node_id), node_id);
+        deos_fault_raise(DEOS_FAULT_REMOTE_ESTOP_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
         deos_state_set(DEOS_STATE_SAFE);
         return;
     }
@@ -186,6 +188,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     } else if (decision.subscribe_rejected) {
         LOG_WRN("ECU %s (0x%02X) rejected HEARTBEAT SUBSCRIBE (result=0x%02X)",
                 deos_node_name(node_id), node_id, static_cast<unsigned int>(sub_result));
+        deos_fault_raise(DEOS_FAULT_ECU_SUBSCRIBE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
     } else if (decision.recovered) {
         LOG_INF("[RECOVERY OK] ECU %s (0x%02X) heartbeat resumed within grace window -> SUBSCRIBED",
                 deos_node_name(node_id), node_id);
@@ -243,6 +246,7 @@ void NodeSupervisor::on_get_state_response(const deos_message_t *msg) {
     if (!tracked) {
         if (reported_state == DEOS_STATE_FAULT && global_state != DEOS_STATE_FAULT) {
             LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported FAULT -> FAULT", msg->source);
+            deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
             deos_state_set(DEOS_STATE_FAULT);
         }
         return;
@@ -314,6 +318,7 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     if (!tracked) {
         if (reported_state == DEOS_STATE_FAULT && global_state != DEOS_STATE_FAULT) {
             LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported FAULT -> FAULT", msg->source);
+            deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
             deos_state_set(DEOS_STATE_FAULT);
         }
         return;

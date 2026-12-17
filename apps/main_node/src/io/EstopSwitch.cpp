@@ -44,6 +44,7 @@ void EstopSwitch::edge_isr_cb(const struct device *port,
 
 int EstopSwitch::init() {
     ready_ = false;
+    polling_fallback_ = false;
     atomic_set(&read_fault_logged_, 0);
 
 #if ESTOP_USING_DEV_FALLBACK
@@ -64,11 +65,13 @@ int EstopSwitch::init() {
 
     ret = gpio_pin_interrupt_configure_dt(&pin_, GPIO_INT_EDGE_BOTH);
     if (ret != 0) {
+        polling_fallback_ = true;
         LOG_WRN("Failed to enable E-STOP EXTI interrupt (%d); falling back to polling", ret);
     } else {
         gpio_init_callback(&cb_data_, edge_isr_cb, BIT(pin_.pin));
         ret = gpio_add_callback(pin_.port, &cb_data_);
         if (ret != 0) {
+            polling_fallback_ = true;
             LOG_WRN("Failed to register E-STOP GPIO callback (%d); polling active", ret);
         } else {
             LOG_INF("E-STOP EXTI interrupt armed on %s pin %u",

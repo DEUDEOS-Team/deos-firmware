@@ -168,6 +168,7 @@ void UartLora::send_deos_lora(uint8_t flag, const deos_message_t *msg) {
         send_lora_frame(flag, buf, static_cast<uint8_t>(encoded_len));
     } else {
         LOG_ERR("Failed to encode universal frame: %d", encoded_len);
+        deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
     }
 }
 
@@ -240,6 +241,7 @@ void UartLora::rx_thread() {
         const atomic_val_t uart_err = atomic_set(&m_uart_err, 0);
         if (uart_err != 0) {
             LOG_WRN("LoRa UART error flags cleared: 0x%lx", static_cast<unsigned long>(uart_err));
+            deos_fault_raise(DEOS_FAULT_LORA_UART_HW_ERR, DEOS_FAULT_SEVERITY_WARNING);
         }
 
         uint8_t c;
@@ -340,6 +342,7 @@ int UartLora::init() {
 
     if (!gpio_is_ready_dt(&aux_pin)) {
         LOG_WRN("LoRa AUX pin not ready");
+        deos_fault_raise(DEOS_FAULT_LORA_AUX_NOT_READY, DEOS_FAULT_SEVERITY_WARNING);
     } else {
         gpio_pin_configure_dt(&aux_pin, GPIO_INPUT);
     }
