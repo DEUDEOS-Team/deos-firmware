@@ -10,7 +10,7 @@ import {
   DEOS_PROTOCOL_VERSION,
   encodeUniversalFrame,
   wrapUartFrame,
-} from './deos_protocol.js';
+} from './deos_protocol.js?v=2';
 
 export class DeosBusSimulator {
   constructor(onBytes) {

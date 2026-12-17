@@ -21,9 +21,9 @@ import {
   priorityInfo,
   serviceName,
   stateName,
-} from './deos_protocol.js';
-import { DeosBusSimulator } from './simulator.js';
-import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js';
+} from './deos_protocol.js?v=2';
+import { DeosBusSimulator } from './simulator.js?v=2';
+import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=2';
 
 const MAX_PACKETS = 1500;
 const MAX_VISIBLE_ROWS = 400;
