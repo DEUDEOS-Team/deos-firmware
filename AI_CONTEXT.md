@@ -5,9 +5,9 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 9b46507f5c02051af7b9faa1d6be85c25fb64c5e
+  firmware: 69977fc7473d31aee938ca2db97083996ef16f5b
   docs: da7e2d52b956cf5506b85e13a3530bdc7f1dc641
-  deos_core: f47f99fcf32604d7040103c1ae881ec7f815a329
+  deos_core: 62c8f954286be09a842f9edf3a3f81589fc16592
   deos_protocol: bea6940b2128fbee527f405bc1b647a065e6e647
   deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
 confidence_rule: source-code-overrides-this-file
@@ -169,7 +169,7 @@ deos_init(config)
 
 Rules:
 
-- `deos_init` registers the primary local node and initializes faults, dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_GET_NET_STATS` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single `transport_id` or a 20 ms-paced list + `0xFF` sentinel for all physical transports), and subscriptions.
+- `deos_init` registers the primary local node and initializes faults, dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_GET_NET_STATS` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions.
 - Hosted nodes require `hosted_nodes_enabled=true`; register them before `deos_start`.
 - `deos_send` sends as the primary node. `deos_send_from_node` requires the source to be a registered local node.
 - `deos_send_response` addresses the original source and prepends a one-byte `deos_result_t` to optional response data.
