@@ -5,11 +5,11 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6fad34cefa45f2edbc784af406723fbc875feb9c
+  firmware: 00557c0
   docs: d1084fd682a1c73605d1028ca734e0941150f6dc
-  deos_core: 62c8f954286be09a842f9edf3a3f81589fc16592
-  deos_protocol: bea6940b2128fbee527f405bc1b647a065e6e647
-  deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
+  deos_core: 34ab23a1fb31b57fcb31b6aa299c9fd67dae0d10
+  deos_protocol: 6fa0edd4b4df8d83bbcdaa46ab5dbd1d9e819e5c
+  deos_transport_can: 8859e76f21f52180b93ea350b2c792ac02f4ca74
 confidence_rule: source-code-overrides-this-file
 ```
 
@@ -122,8 +122,7 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 | `0x21` | `DEOS_NODE_BMS_AUX` | hosted by `bms_gateway`; CAN-FD |
 | `0x30` | `DEOS_NODE_BMS_GATEWAY` | physical `apps/bms_gateway`; CAN-FD |
 | `0xF0` | `DEOS_NODE_DIAG_TOOL` | User USB CDC ACM diagnostic tool on `main_node` (`USB_CDC`) and CAN-FD diagnostic bridges (`apps/diagnosis_control_node`, `dummy_can`); `Role::OPERATOR` |
-| `0xFE` | `DEOS_NODE_CAN_BROADCAST` | local delivery plus CAN-only forwarding |
-| `0xFF` | `DEOS_NODE_GLOBAL_BROADCAST` | local delivery plus all registered physical transports except ingress |
+| `0xFE..0xFF` | *(reserved)* | Disabled in full-unicast architecture (`deos_send` / `deos_router` reject `>= 0xFE`) |
 
 ### SERVICES_AND_COMMANDS
 
@@ -180,12 +179,10 @@ Rules:
 
 ## ROUTING_MODEL
 
-`main_node` is the only current router. Its policy in `apps/main_node/src/transport/TransportManager.cpp` maps:
+`main_node` is the only current router (strictly unicast-only). Its policy in `apps/main_node/src/transport/TransportManager.cpp` maps:
 
 ```yaml
 MAIN_STM32, IMU: LOCAL
-GLOBAL_BROADCAST: BROADCAST_ALL
-CAN_BROADCAST: CAN_FD
 GROUND_CONTROL: UART_LORA
 ROS_BRIDGE: ETH_ROS_BRIDGE
 DIAG_TOOL: USB_CDC
@@ -193,12 +190,7 @@ TRACTION..BMS_GATEWAY: CAN_FD
 otherwise: UNKNOWN/drop
 ```
 
-Invariant: Split Horizon, Re-Broadcast Guard, Router Traffic Mirror & Router Ingress ACL. A received packet is not forwarded back to its ingress transport. `deos_router` tracks per-thread external dispatch context (`deos_router_get_current_incoming_transport()` / `deos_router_in_external_broadcast_dispatch()`) and automatically blocks synchronous same-`(service, command)` `GLOBAL_BROADCAST` re-broadcast echoes emitted by local handlers during an active external `GLOBAL_BROADCAST` (`DEOS_FAULT_ROUTER_LOOPBACK_DETECTED` WARNING), while never blocking distinct `DEOS_PRIO_EMERGENCY` escalations. `TransportManager` enables `deos_router_set_mirror_transport(DEOS_TRANSPORT_USB_CDC)` so every routed message passing through `main_node` (local, unicast, CAN/global broadcast, and overheard CAN-to-CAN traffic) that did not originate from `USB_CDC` and was not already sent to it receives exactly one best-effort non-blocking mirrored copy over User USB CDC ACM without ever raising emergency TX faults when unplugged. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` plus `DIAG_TOOL (0xF0)` on `CAN_FD`, and physical `USB_CDC` granted a full diagnostic/developer ingress exception for any valid non-broadcast source to route to any destination; never broadcast/invalid sources), and Layer 2 enforces role-based management authorization for non-`USB_CDC` transports (`OPERATOR` = `GROUND_CONTROL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, consumed by `AppConfig::kEstopOwnerNodes[]` and `deos_vehicle_register_safe_sources()`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator/lighting `COMMAND`s (`TRACTION`/`STEERING`/`BRAKE`/`LIGHTING`) are forwarded without router blocking — when `DEOS_MODE_MANUAL` is active and `ROS_BRIDGE` sends a `COMMAND`, the router still forwards it while emitting a rate-limited `LOG_WRN` and `DEOS_FAULT_AUTONOMY_CMD_IN_MANUAL (WARNING)`; `GET_MODE` is readable by all valid roles; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Broadcasts are delivered to local handlers, then forwarded to registered physical transports except ingress — except externally originated `SET_STATE` broadcasts (`GLOBAL_BROADCAST` / `CAN_BROADCAST`), which are gated by `deos_dispatch_local()` returning `0` (if the primary router node rejects `SET_STATE`, forwarding to other transports is blocked), and externally forwarded unicast `SET_STATE` frames (outside `USB_CDC`) require router source authorization (`deos_state_is_source_allowed`). `LOCAL` is a pseudo-transport used for messages created by `deos_send`; it is not hardware. A locally created global broadcast therefore reaches every registered physical transport. State transitions and emergency broadcasts in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT` or emit out-of-order broadcasts.
-
-Broadcast intent:
-
-- `GLOBAL_BROADCAST (0xFF)`: low-frequency critical system-wide events such as state/SAFE transitions.
-- `CAN_BROADCAST (0xFE)`: CAN-only frequent traffic such as heartbeat/status, avoiding the 2.4 kbps LoRa air link.
+Invariant: Full-Unicast Routing, Split Horizon, Router Traffic Mirror & Router Ingress ACL. All DEOS traffic is strictly unicast (`src -> dst`; `0xFE`/`0xFF` destinations are rejected by `deos_send` and `deos_router`). A received packet is never forwarded back to its ingress transport. `TransportManager` enables `deos_router_set_mirror_transport(DEOS_TRANSPORT_USB_CDC)` so every routed message passing through `main_node` (local, unicast, and overheard CAN-to-CAN peer traffic) that did not originate from `USB_CDC` and was not already sent to it receives exactly one best-effort non-blocking mirrored copy over User USB CDC ACM without ever raising emergency TX faults when unplugged. For every non-`LOCAL` message, `deos_router` first invokes the optional `deos_router_set_ingress_filter()` hook (`AccessPolicy::check_ingress` in `apps/main_node/src/network/AccessPolicy.cpp`): Layer 1 enforces strict source-to-transport binding (anti-spoofing: `ROS_BRIDGE` only on `ETH_ROS_BRIDGE`, `GROUND_CONTROL` only on `UART_LORA`, on-vehicle CAN ECUs excluding local `IMU` plus `DIAG_TOOL (0xF0)` on `CAN_FD`, and physical `USB_CDC` granted a full diagnostic/developer ingress exception for any valid source `< 0xFE` to route to any destination; never reserved/invalid sources), and Layer 2 enforces role-based management authorization for non-`USB_CDC` transports (`OPERATOR` = `GROUND_CONTROL`/`DIAG_TOOL`, `AUTONOMY` = `ROS_BRIDGE`, `VEHICLE_ECU` = CAN ECUs; `CLEAR_FAULTS`/`RESET_NODE`/`SET_MODE`/`CALIBRATION` writes/`CONFIG` & parameter writes/`SET_STATE(SAFE)` is restricted to `OPERATOR` plus configured physical E-STOP owner nodes (`DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, consumed by `AppConfig::kEstopOwnerNodes[]` and `deos_vehicle_register_safe_sources()`, registered in core via `deos_state_allow_safe_source[_for_node]()` and verified in `AccessPolicy::is_message_authorized`); actuator/lighting `COMMAND`s (`TRACTION`/`STEERING`/`BRAKE`/`LIGHTING`) are forwarded without router blocking — when `DEOS_MODE_MANUAL` is active and `ROS_BRIDGE` sends a `COMMAND`, the router still forwards it while emitting a rate-limited `LOG_WRN` and `DEOS_FAULT_AUTONOMY_CMD_IN_MANUAL (WARNING)`; `GET_MODE` is readable by all valid roles; emergency `SET_STATE(FAULT)` is always permitted from any authenticated node as a fail-safe exception). Externally forwarded unicast `SET_STATE` frames (outside `USB_CDC`) require router source authorization (`deos_state_is_source_allowed`). State propagation is purely unicast: operators/autonomy/endpoints send `SET_STATE` to `MAIN_STM32`, and `MainApp::propagate_state_unicast()` fans out unicast `SET_STATE` (with `DEOS_PRIO_EMERGENCY` for `SAFE`/`FAULT`) to `kCriticalEcuProfiles[]`, `BMS_GATEWAY`, local `IMU`, `ROS_BRIDGE`, and `GROUND_CONTROL` (skipping `requester`). Endpoint critical faults notify `DEOS_NODE_MAIN_STM32` via `DEOS_PRIO_EMERGENCY` unicast `SET_STATE`; endpoint boot heartbeats target `DEOS_NODE_MAIN_STM32`. State transitions in `deos_state.c` are serialized under `transition_lock` with `atomic_cas()` so a concurrent transition can never overwrite `SAFE`/`FAULT`.
 
 ## TRANSPORT_MODEL
 
@@ -207,7 +199,7 @@ Broadcast intent:
 - Implementation: `lib/deos_transport_can/src/deos_can_transport.c` and `deos_can_codec.c`.
 - RX ISR only queues `struct can_frame`; RX worker decodes and feeds core.
 - TX API queues `deos_message_t` with `K_NO_WAIT` into dual queues: a dedicated 8-slot `DEOS_PRIO_EMERGENCY` priority queue (drained strictly first by `can_tx_thread`, evicting oldest emergency frame on saturation so latest `SAFE`/`FAULT` wins) and a 16-slot normal FIFO queue; TX worker performs `can_send` with bounded timeout (250 ms emergency, 100 ms normal).
-- Router installs promiscuous extended-ID filter. Endpoint queries `deos_get_local_nodes()` and installs unicast extended-ID RX filters for the primary node plus all registered hosted local nodes, alongside `GLOBAL_BROADCAST` and `CAN_BROADCAST` (so `deos_register_local_node()` must be called before `deos_can_transport_init()`).
+- Router installs promiscuous extended-ID filter. Endpoint queries `deos_get_local_nodes()` and installs unicast extended-ID RX filters exclusively for the primary node plus all registered hosted local nodes (so `deos_register_local_node()` must be called before `deos_can_transport_init()`).
 - `deos_can_transport_init` registers the router callback and currently calls `deos_can_transport_start` itself. Some apps call `deos_can_transport_start` again; this is idempotent and returns success when already started.
 
 ### UART_LORA
