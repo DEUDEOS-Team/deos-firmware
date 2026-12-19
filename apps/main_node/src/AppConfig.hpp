@@ -303,8 +303,7 @@ constexpr bool validate_estop_owners() {
   size_t remote_count = 0U;
   for (size_t i = 0U; i < kEstopOwnerCount; i++) {
     const deos_node_id_t id = kEstopOwnerNodes[i];
-    if (id == DEOS_NODE_INVALID || id == DEOS_NODE_CAN_BROADCAST ||
-        id == DEOS_NODE_GLOBAL_BROADCAST) {
+    if (id == DEOS_NODE_INVALID || id >= static_cast<deos_node_id_t>(0xFE)) {
       return false;
     }
     for (size_t j = i + 1U; j < kEstopOwnerCount; j++) {

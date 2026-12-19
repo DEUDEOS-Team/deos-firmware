@@ -59,7 +59,6 @@ private:
     static void state_change_cb(deos_state_t old_state,
                                 deos_state_t new_state,
                                 deos_node_id_t requester,
-                                bool from_global_broadcast,
                                 void *ctx);
 
     /* Functional Steering Command Handlers */
@@ -82,8 +81,7 @@ private:
                                   deos_node_id_t requester);
     void on_state_changed(deos_state_t old_state,
                           deos_state_t new_state,
-                          deos_node_id_t requester,
-                          bool from_global_broadcast);
+                          deos_node_id_t requester);
 
     int handle_set_target_angle(const deos_message_t *msg);
     int handle_set_mode(const deos_message_t *msg);

@@ -109,27 +109,17 @@ int ModeManager::set_mode_rx_cb(const deos_message_t *msg, void *user_data) {
 }
 
 int ModeManager::handle_get_mode(const deos_message_t *msg) const {
-    if (msg->destination == DEOS_NODE_GLOBAL_BROADCAST ||
-        msg->destination == DEOS_NODE_CAN_BROADCAST) {
-        return 0;
-    }
-
     const uint8_t mode_byte = static_cast<uint8_t>(get_mode());
     return deos_send_response(msg, DEOS_RESULT_SUCCESS, &mode_byte, sizeof(mode_byte));
 }
 
 int ModeManager::handle_set_mode(const deos_message_t *msg) {
-    const bool is_broadcast = (msg->destination == DEOS_NODE_GLOBAL_BROADCAST ||
-                               msg->destination == DEOS_NODE_CAN_BROADCAST);
-
     /* Defense-in-depth: only OPERATOR nodes may mutate the vehicle operating mode */
     if (AccessPolicy::role_of(msg->source) != AccessPolicy::Role::OPERATOR) {
         LOG_WRN("SET_MODE from unauthorized source %s (0x%02X) rejected",
                 deos_node_name(msg->source), msg->source);
         deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
-        if (!is_broadcast) {
-            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0U);
-        }
+        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0U);
         return -EACCES;
     }
 
@@ -137,9 +127,7 @@ int ModeManager::handle_set_mode(const deos_message_t *msg) {
         LOG_WRN("SET_MODE invalid payload len: %u (from %s 0x%02X)",
                 msg->payload_len, deos_node_name(msg->source), msg->source);
         deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
-        if (!is_broadcast) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0U);
-        }
+        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0U);
         return -EINVAL;
     }
 
@@ -149,20 +137,16 @@ int ModeManager::handle_set_mode(const deos_message_t *msg) {
                 static_cast<unsigned int>(msg->payload[0]),
                 deos_node_name(msg->source), msg->source);
         deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
-        if (!is_broadcast) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0U);
-        }
+        deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0U);
         return -EINVAL;
     }
 
     const int rc = set_mode(req_mode, msg->source);
-    if (!is_broadcast) {
-        if (rc == 0) {
-            const uint8_t cur_byte = static_cast<uint8_t>(get_mode());
-            deos_send_response(msg, DEOS_RESULT_SUCCESS, &cur_byte, sizeof(cur_byte));
-        } else {
-            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0U);
-        }
+    if (rc == 0) {
+        const uint8_t cur_byte = static_cast<uint8_t>(get_mode());
+        deos_send_response(msg, DEOS_RESULT_SUCCESS, &cur_byte, sizeof(cur_byte));
+    } else {
+        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0U);
     }
     return rc;
 }

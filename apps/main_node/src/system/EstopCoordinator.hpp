@@ -70,16 +70,6 @@ public:
      */
     void wait_for_next_cycle(uint32_t timeout_ms);
 
-    /**
-     * @brief Defense-in-depth: when a remote E-STOP owner transitions MAIN_STM32
-     *        into SAFE via GLOBAL_BROADCAST, emit one CAN_BROADCAST SET_STATE(SAFE)
-     *        as MAIN_STM32 so all CAN ECUs enter SAFE even without local SAFE allowlists.
-     */
-    void reassert_remote_safe_on_can(deos_state_t old_state,
-                                     deos_state_t new_state,
-                                     deos_node_id_t requester,
-                                     bool from_global_broadcast) const;
-
 private:
     EstopSwitch local_switch_{};
     const NodeSupervisor *supervisor_ = nullptr;

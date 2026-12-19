@@ -520,12 +520,11 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
                         if (msg.message_class == DEOS_CLASS_REQUEST &&
                             msg.service == DEOS_SERVICE_DIAGNOSTIC &&
                             msg.command == DEOS_CMD_DIAG_GET_FAULTS &&
-                            (msg.destination == DEOS_NODE_CAN_BROADCAST ||
-                             msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
+                            (msg.destination >= (deos_node_id_t)0xFE ||
                              msg.destination == DIAG_LOCAL_NODE_ID))
                         {
                             /*
-                             * On-command all-node fault sweep: expand broadcast GET_FAULTS
+                             * On-command all-node fault sweep: expand sweep target
                              * into staggered unicast GET_FAULTS requests per ICD_Fault_Management.
                              */
                             trigger_fault_sweep_all();

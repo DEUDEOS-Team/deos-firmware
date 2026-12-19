@@ -26,10 +26,11 @@ extern "C" {
  *
  * 2. DEOS_VEHICLE_ENDPOINT_STATE_SOURCES defines the canonical SET_STATE source
  *    allowlist for CAN-FD endpoint ECUs (TRACTION, STEERING, BRAKE, BMS_*).
- *    Every external operator/autonomy GLOBAL_BROADCAST SET_STATE is gated by
- *    MAIN_STM32 (AccessPolicy + MainApp + deos_router) before reaching CAN-FD,
- *    and deos_state independently restricts DEOS_STATE_SAFE to operators +
- *    MAIN_STM32 + DEOS_VEHICLE_ESTOP_OWNERS.
+ *    In the unicast-only architecture, external operator/autonomy SET_STATE
+ *    requests target MAIN_STM32 (gated by AccessPolicy + MainApp) which fans out
+ *    unicast SET_STATE commands to each vehicle ECU; direct unicast operator
+ *    SET_STATE frames are also authorized via this list, and deos_state restricts
+ *    DEOS_STATE_SAFE to operators + MAIN_STM32 + DEOS_VEHICLE_ESTOP_OWNERS.
  */
 #define DEOS_VEHICLE_ESTOP_OWNERS { DEOS_NODE_MAIN_STM32 }
 

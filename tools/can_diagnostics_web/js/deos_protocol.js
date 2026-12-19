@@ -196,9 +196,9 @@ export const RESULT_CODES = {
 export const TRANSPORTS = {
   0x00: 'LOCAL',
   0x01: 'CAN_FD',
-  0x02: 'USB_CDC',
-  0x03: 'ETH_ROS_BRIDGE',
-  0x04: 'UART_LORA',
+  0x02: 'ETH_ROS_BRIDGE',
+  0x03: 'UART_LORA',
+  0x04: 'USB_CDC',
   0xFF: 'END_OF_LIST',
 };
 

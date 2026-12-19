@@ -24,9 +24,7 @@ SteeringParamStore::SteeringParamStore(domain::SteeringPositionEstimator &estima
 }
 
 bool SteeringParamStore::is_broadcast_msg(const deos_message_t *msg) {
-    return (msg == nullptr ||
-            msg->destination == DEOS_NODE_GLOBAL_BROADCAST ||
-            msg->destination == DEOS_NODE_CAN_BROADCAST);
+    return (msg == nullptr || msg->destination >= static_cast<deos_node_id_t>(0xFE));
 }
 
 bool SteeringParamStore::is_operator_source(deos_node_id_t source) {

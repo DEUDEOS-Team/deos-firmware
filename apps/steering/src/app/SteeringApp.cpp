@@ -28,9 +28,7 @@ SteeringApp::SteeringApp(domain::SteeringPositionEstimator &estimator,
 }
 
 bool SteeringApp::is_broadcast_msg(const deos_message_t *msg) {
-    return (msg == nullptr ||
-            msg->destination == DEOS_NODE_GLOBAL_BROADCAST ||
-            msg->destination == DEOS_NODE_CAN_BROADCAST);
+    return (msg == nullptr || msg->destination >= static_cast<deos_node_id_t>(0xFE));
 }
 
 bool SteeringApp::is_hardware_healthy() const {
@@ -53,10 +51,8 @@ int SteeringApp::state_validate_cb(deos_state_t current_state,
 void SteeringApp::state_change_cb(deos_state_t old_state,
                                   deos_state_t new_state,
                                   deos_node_id_t requester,
-                                  bool from_global_broadcast,
                                   void *ctx) {
-    static_cast<SteeringApp *>(ctx)->on_state_changed(
-        old_state, new_state, requester, from_global_broadcast);
+    static_cast<SteeringApp *>(ctx)->on_state_changed(old_state, new_state, requester);
 }
 
 int SteeringApp::validate_state_transition(deos_state_t current_state,
@@ -102,10 +98,7 @@ int SteeringApp::validate_state_transition(deos_state_t current_state,
 
 void SteeringApp::on_state_changed(deos_state_t old_state,
                                    deos_state_t new_state,
-                                   deos_node_id_t requester,
-                                   bool from_global_broadcast) {
-    ARG_UNUSED(from_global_broadcast);
-
+                                   deos_node_id_t requester) {
     /* Cut motor output immediately before logging on any non-ACTIVE state (#20) */
     if (new_state != DEOS_STATE_ACTIVE) {
         controller_.stop();

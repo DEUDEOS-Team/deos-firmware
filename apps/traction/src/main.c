@@ -205,10 +205,8 @@ static int handle_heartbeat(const deos_message_t *msg, void *user_data)
 static void traction_state_change_cb(deos_state_t old_state,
                                      deos_state_t new_state,
                                      deos_node_id_t requester,
-                                     bool from_global_broadcast,
                                      void *ctx)
 {
-    ARG_UNUSED(from_global_broadcast);
     ARG_UNUSED(ctx);
     g_rx_count++;
 

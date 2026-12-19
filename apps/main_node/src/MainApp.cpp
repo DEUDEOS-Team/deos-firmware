@@ -31,13 +31,12 @@ int MainApp::state_validate_cb(deos_state_t current_state,
 void MainApp::state_change_cb(deos_state_t old_state,
                               deos_state_t new_state,
                               deos_node_id_t requester,
-                              bool from_global_broadcast,
                               void *ctx) {
     auto *app = static_cast<MainApp *>(ctx);
     if (!app) {
         return;
     }
-    app->on_state_changed(old_state, new_state, requester, from_global_broadcast);
+    app->on_state_changed(old_state, new_state, requester);
 }
 
 void MainApp::autonomy_liveness_cb(int64_t now_ms, void *ctx) {
@@ -115,38 +114,56 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     return 0;
 }
 
+void MainApp::propagate_state_unicast(deos_state_t new_state,
+                                      deos_node_id_t requester) const {
+    const deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
+                                     ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
+    const uint8_t state_byte = static_cast<uint8_t>(new_state);
+
+    /* Align hosted local IMU node directly without generating dummy loopback traffic */
+    if (requester != DEOS_NODE_IMU) {
+        (void)deos_state_set_for_node(DEOS_NODE_IMU, new_state);
+    }
+
+    auto send_state = [&](deos_node_id_t dst) {
+        if (dst == DEOS_NODE_MAIN_STM32 || dst == requester) {
+            return;
+        }
+        const int ret = deos_send(dst, prio, DEOS_CLASS_COMMAND,
+                                  DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+                                  &state_byte, sizeof(state_byte));
+        if (ret != 0) {
+            LOG_WRN("Failed to send unicast state %s to %s (0x%02X): %d",
+                    deos_state_name(new_state), deos_node_name(dst), dst, ret);
+        }
+    };
+
+    /* Fan out to all supervised critical CAN ECUs + BMS Gateway primary node */
+    for (size_t i = 0U; i < AppConfig::kCriticalEcuCount; i++) {
+        send_state(AppConfig::kCriticalEcuProfiles[i].node_id);
+    }
+    send_state(DEOS_NODE_BMS_GATEWAY);
+
+    /* Notify off-vehicle peers (ROS 2 Bridge & Ground Control) */
+    send_state(DEOS_NODE_ROS_BRIDGE);
+    send_state(DEOS_NODE_GROUND_CONTROL);
+}
+
 void MainApp::on_state_changed(deos_state_t old_state,
                                deos_state_t new_state,
-                               deos_node_id_t requester,
-                               bool from_global_broadcast) {
+                               deos_node_id_t requester) {
     /* Apply local safety / exterior lighting effects before any transport operation */
     lighting_controller_.update(new_state, k_uptime_get_32());
     LOG_INF("System State changed to: %s", deos_state_name(new_state));
 
     /*
-     * Defense-in-depth for remote E-STOP owners (e.g. TRACTION): ensure all CAN
-     * ECUs enter SAFE immediately via MAIN_STM32 authority even if not reflashed.
-     */
-    estop_coordinator_.reassert_remote_safe_on_can(
-        old_state, new_state, requester, from_global_broadcast);
-
-    /*
-     * Avoid re-broadcasting an external GLOBAL_BROADCAST (router already forwarded it).
-     * Also do NOT broadcast Main's own local INIT -> STANDBY boot completion, so endpoints
+     * Do NOT propagate Main's own local INIT -> STANDBY boot completion, so endpoints
      * still running their own hardware self-tests in INIT are never forced into STANDBY.
      */
     const bool is_local_boot_standby =
         (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
-    if (!from_global_broadcast && !is_local_boot_standby) {
-        const deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
-                                         ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
-        const uint8_t state_byte = static_cast<uint8_t>(new_state);
-        const int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND,
-                                  DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
-                                  &state_byte, sizeof(state_byte));
-        if (ret != 0) {
-            LOG_WRN("Failed to broadcast state %s: %d", deos_state_name(new_state), ret);
-        }
+    if (!is_local_boot_standby) {
+        propagate_state_unicast(new_state, requester);
     }
 }
 

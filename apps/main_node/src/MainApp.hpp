@@ -42,7 +42,6 @@ private:
     static void state_change_cb(deos_state_t old_state,
                                 deos_state_t new_state,
                                 deos_node_id_t requester,
-                                bool from_global_broadcast,
                                 void *ctx);
     static void autonomy_liveness_cb(int64_t now_ms, void *ctx);
 
@@ -51,8 +50,8 @@ private:
                                   deos_node_id_t requester) const;
     void on_state_changed(deos_state_t old_state,
                           deos_state_t new_state,
-                          deos_node_id_t requester,
-                          bool from_global_broadcast);
+                          deos_node_id_t requester);
+    void propagate_state_unicast(deos_state_t new_state, deos_node_id_t requester) const;
 
     ModeManager mode_manager_;
     NodeSupervisor node_supervisor_;

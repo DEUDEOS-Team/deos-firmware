@@ -50,7 +50,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
    /* Çoklu hosted düğümlü kartlarda (örn. bms_gateway): */
    deos_vehicle_configure_all_endpoint_state_sources();
    ```
-   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
+   > **Neden kritik?** `MAIN_STM32`, `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
 6. **Durum callback'leri (`deos_state_set_callbacks`):**
    - `on_change`: `SAFE`, `FAULT`, `STANDBY` veya `CALIBRATING` durumuna geçildiğinde **aktüatör/motor/PWM çıkışını ağ paketinden ÖNCE derhal keser** (fail-safe).
    - `on_validate` (opsiyonel): düğüme özel geçiş ön koşulları (ör. kalibrasyon/donanım hazırlığı).
@@ -75,7 +75,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
 - **Komut Zaman Aşımı (Command Timeout Watchdog):**
   - Aktüatör düğümleri (`steering`, `brake`, `traction`), `ACTIVE` modda belirli süre boyunca (ör. parametre `CMD_TIMEOUT_MS`) yeni kontrol komutu gelmezse çıkışı güvenli pozisyona/sıfıra çekip fault yükseltmelidir.
 - **`SAFE` vs `FAULT` Ayrımı:**
-  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak `DEOS_STATE_FAULT` + `GLOBAL_BROADCAST` yönetir).
+  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak `DEOS_STATE_FAULT` geçişini yapar ve `MAIN_STM32`'ye acil unicast bildirir; `MAIN_STM32` tüm araca unicast fan-out yapar).
   - `DEOS_STATE_SAFE` yalnızca operatör komutları ve **fiziksel E-STOP mantar butonu** içindir.
 - **Bu düğüm fiziksel E-STOP mantar butonu taşıyacaksa:**
   1. `apps/common/include/vehicle/safety_config.h` içindeki `DEOS_VEHICLE_ESTOP_OWNERS` listesine bu düğümü ekleyin (ve `apps/main_node/src/AppConfig.hpp` içindeki `kCriticalEcuProfiles[]`'da bulunduğundan emin olun).

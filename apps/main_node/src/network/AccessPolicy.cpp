@@ -69,10 +69,9 @@ const char *AccessPolicy::role_name(Role role) {
 
 bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
                                                   deos_transport_t incoming_transport) {
-    /* Invalid and broadcast IDs may never be used as a packet source */
+    /* Invalid and reserved IDs may never be used as a packet source */
     if (source_node == DEOS_NODE_INVALID ||
-        source_node == DEOS_NODE_CAN_BROADCAST ||
-        source_node == DEOS_NODE_GLOBAL_BROADCAST) {
+        source_node >= static_cast<deos_node_id_t>(0xFE)) {
         return false;
     }
 

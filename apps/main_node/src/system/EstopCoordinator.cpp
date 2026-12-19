@@ -129,28 +129,3 @@ void EstopCoordinator::wait_for_next_cycle(uint32_t timeout_ms) {
         k_sleep(K_MSEC(timeout_ms));
     }
 }
-
-void EstopCoordinator::reassert_remote_safe_on_can(deos_state_t old_state,
-                                                   deos_state_t new_state,
-                                                   deos_node_id_t requester,
-                                                   bool from_global_broadcast) const {
-    if (old_state == DEOS_STATE_SAFE ||
-        new_state != DEOS_STATE_SAFE ||
-        !from_global_broadcast ||
-        requester == DEOS_NODE_MAIN_STM32 ||
-        !AppConfig::is_estop_owner_node(requester)) {
-        return;
-    }
-
-    const uint8_t state_byte = static_cast<uint8_t>(DEOS_STATE_SAFE);
-    const int ret = deos_send(DEOS_NODE_CAN_BROADCAST, DEOS_PRIO_EMERGENCY,
-                              DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM,
-                              DEOS_CMD_SYSTEM_SET_STATE, &state_byte, sizeof(state_byte));
-    if (ret != 0) {
-        LOG_ERR("Failed to re-assert remote E-STOP SAFE on CAN_BROADCAST: %d", ret);
-        deos_fault_raise(DEOS_FAULT_ROUTER_EMERGENCY_TX_FAILED, DEOS_FAULT_SEVERITY_ERROR);
-    } else {
-        LOG_INF("Re-asserted remote E-STOP SAFE (from %s) on CAN_BROADCAST as MAIN_STM32",
-                deos_node_name(requester));
-    }
-}

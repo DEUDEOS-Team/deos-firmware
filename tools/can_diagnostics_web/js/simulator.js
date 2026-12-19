@@ -212,7 +212,7 @@ export class DeosBusSimulator {
         messageClass: 0x2,
         service: 0x08, // LIGHTING
         source: 0x03, // MAIN_STM32
-        destination: 0xFE, // CAN_BROADCAST
+        destination: 0x04, // ROS_BRIDGE (unicast)
         command: 0x04, // STATUS
         payload: buf,
       });
@@ -233,7 +233,7 @@ export class DeosBusSimulator {
         messageClass: 0x7, // NETWORK
         service: 0x00, // SYSTEM
         source: src,
-        destination: 0xFE, // CAN_BROADCAST
+        destination: 0x03, // MAIN_STM32 (unicast)
         command: 0x07, // HEARTBEAT
         payload: new Uint8Array([state]),
       });
