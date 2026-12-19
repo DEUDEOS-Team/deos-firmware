@@ -15,7 +15,7 @@ extern "C" {
  * @brief Vehicle-wide safety topology Single Source of Truth (C & C++17 compatible).
  *
  * 1. DEOS_VEHICLE_ESTOP_OWNERS lists every vehicle ECU hosting a physical E-STOP
- *    mushroom button. Operator nodes (GROUND_CONTROL, TEXTUAL, DIAG_TOOL) and
+ *    mushroom button. Operator nodes (GROUND_CONTROL, DIAG_TOOL) and
  *    MAIN_STM32 are inherently permitted for DEOS_STATE_SAFE; listing additional
  *    CAN ECUs here authorizes them across BOTH Main Node and all endpoint ECUs.
  *
@@ -36,7 +36,6 @@ extern "C" {
 #define DEOS_VEHICLE_ENDPOINT_STATE_SOURCES \
     { DEOS_NODE_MAIN_STM32,                 \
       DEOS_NODE_GROUND_CONTROL,             \
-      DEOS_NODE_TEXTUAL,                    \
       DEOS_NODE_DIAG_TOOL,                  \
       DEOS_NODE_ROS_BRIDGE }
 

@@ -39,7 +39,6 @@ deos_mode_t AccessPolicy::current_mode() {
 AccessPolicy::Role AccessPolicy::role_of(deos_node_id_t node_id) {
     switch (node_id) {
     case DEOS_NODE_GROUND_CONTROL:
-    case DEOS_NODE_TEXTUAL:
     case DEOS_NODE_DIAG_TOOL:
         return Role::OPERATOR;
 
@@ -70,21 +69,26 @@ const char *AccessPolicy::role_name(Role role) {
 
 bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
                                                   deos_transport_t incoming_transport) {
-    /* Local/hosted nodes and broadcast/invalid IDs may never arrive from an external wire */
+    /* Invalid and broadcast IDs may never be used as a packet source */
     if (source_node == DEOS_NODE_INVALID ||
-        source_node == DEOS_NODE_MAIN_STM32 ||
-        source_node == DEOS_NODE_IMU ||
         source_node == DEOS_NODE_CAN_BROADCAST ||
         source_node == DEOS_NODE_GLOBAL_BROADCAST) {
+        return false;
+    }
+
+    /* Physical User USB CDC diagnostic port: full source exception for bench/vehicle testing */
+    if (incoming_transport == DEOS_TRANSPORT_USB_CDC) {
+        return true;
+    }
+
+    /* Local/hosted nodes may never arrive from non-diagnostic external wires */
+    if (source_node == DEOS_NODE_MAIN_STM32 || source_node == DEOS_NODE_IMU) {
         return false;
     }
 
     switch (incoming_transport) {
     case DEOS_TRANSPORT_ETH_ROS_BRIDGE:
         return (source_node == DEOS_NODE_ROS_BRIDGE);
-
-    case DEOS_TRANSPORT_ETH_TEXTUAL:
-        return (source_node == DEOS_NODE_TEXTUAL);
 
     case DEOS_TRANSPORT_UART_LORA:
         return (source_node == DEOS_NODE_GROUND_CONTROL);
@@ -221,6 +225,11 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                 deos_transport_name(incoming_transport));
         deos_fault_raise(DEOS_FAULT_ROUTER_SOURCE_SPOOFING, DEOS_FAULT_SEVERITY_WARNING);
         return -EPERM;
+    }
+
+    /* Physical User USB CDC diagnostic port: full exception to route any packet anywhere */
+    if (incoming_transport == DEOS_TRANSPORT_USB_CDC) {
+        return 0;
     }
 
     /* Layer 2: Role-based management authorization */

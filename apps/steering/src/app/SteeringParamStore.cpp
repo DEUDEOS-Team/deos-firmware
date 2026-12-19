@@ -31,7 +31,6 @@ bool SteeringParamStore::is_broadcast_msg(const deos_message_t *msg) {
 
 bool SteeringParamStore::is_operator_source(deos_node_id_t source) {
     return (source == DEOS_NODE_GROUND_CONTROL ||
-            source == DEOS_NODE_TEXTUAL ||
             source == DEOS_NODE_DIAG_TOOL);
 }
 

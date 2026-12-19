@@ -12,8 +12,6 @@ namespace {
 
 constexpr size_t kEthStackSize = 2048U;
 
-K_KERNEL_STACK_DEFINE(eth_txt_tx_stack, kEthStackSize);
-K_KERNEL_STACK_DEFINE(eth_txt_rx_stack, kEthStackSize);
 K_KERNEL_STACK_DEFINE(eth_ros_tx_stack, kEthStackSize);
 K_KERNEL_STACK_DEFINE(eth_ros_rx_stack, kEthStackSize);
 
@@ -22,22 +20,7 @@ K_KERNEL_STACK_DEFINE(eth_ros_rx_stack, kEthStackSize);
 TransportManager *TransportManager::s_instance_ = nullptr;
 
 TransportManager::TransportManager()
-    : eth_textual_(EthUdpTransport::Config{
-          .transport_id = DEOS_TRANSPORT_ETH_TEXTUAL,
-          .router_tx_trampoline = eth_textual_tx_cb,
-          .label = "Textual",
-          .tx_thread_name = "eth_txt_tx",
-          .rx_thread_name = "eth_txt_rx",
-          .peer_ipv4 = AppConfig::kRpiPeerIpv4,
-          .port = AppConfig::kTextualUdpPort,
-          .tx_stack = eth_txt_tx_stack,
-          .tx_stack_size = K_KERNEL_STACK_SIZEOF(eth_txt_tx_stack),
-          .rx_stack = eth_txt_rx_stack,
-          .rx_stack_size = K_KERNEL_STACK_SIZEOF(eth_txt_rx_stack),
-          .on_valid_rx_cb = nullptr,
-          .on_valid_rx_ctx = nullptr,
-      }),
-      eth_ros_bridge_(EthUdpTransport::Config{
+    : eth_ros_bridge_(EthUdpTransport::Config{
           .transport_id = DEOS_TRANSPORT_ETH_ROS_BRIDGE,
           .router_tx_trampoline = eth_ros_bridge_tx_cb,
           .label = "ROS Bridge",
@@ -52,12 +35,9 @@ TransportManager::TransportManager()
           .on_valid_rx_cb = ros_bridge_rx_cb,
           .on_valid_rx_ctx = this,
       }),
-      uart_lora_(uart_lora_tx_cb) {
+      uart_lora_(uart_lora_tx_cb),
+      usb_cdc_(usb_cdc_tx_cb) {
     s_instance_ = this;
-}
-
-int TransportManager::eth_textual_tx_cb(const deos_message_t *msg) {
-    return s_instance_ ? s_instance_->eth_textual_.send(msg) : -ENODEV;
 }
 
 int TransportManager::eth_ros_bridge_tx_cb(const deos_message_t *msg) {
@@ -66,6 +46,10 @@ int TransportManager::eth_ros_bridge_tx_cb(const deos_message_t *msg) {
 
 int TransportManager::uart_lora_tx_cb(const deos_message_t *msg) {
     return s_instance_ ? s_instance_->uart_lora_.send(msg) : -ENODEV;
+}
+
+int TransportManager::usb_cdc_tx_cb(const deos_message_t *msg) {
+    return s_instance_ ? s_instance_->usb_cdc_.send(msg) : -ENODEV;
 }
 
 void TransportManager::ros_bridge_rx_cb(const deos_message_t &msg, int64_t now_ms, void *ctx) {
@@ -95,10 +79,9 @@ deos_transport_t TransportManager::routing_policy(deos_node_id_t destination) {
         return DEOS_TRANSPORT_UART_LORA;
     } else if (destination == DEOS_NODE_ROS_BRIDGE) {
         return DEOS_TRANSPORT_ETH_ROS_BRIDGE;
-    } else if (destination == DEOS_NODE_TEXTUAL) {
-        return DEOS_TRANSPORT_ETH_TEXTUAL;
-    } else if ((destination >= DEOS_NODE_TRACTION && destination <= DEOS_NODE_BMS_GATEWAY) ||
-               destination == DEOS_NODE_DIAG_TOOL) {
+    } else if (destination == DEOS_NODE_DIAG_TOOL) {
+        return DEOS_TRANSPORT_USB_CDC;
+    } else if (destination >= DEOS_NODE_TRACTION && destination <= DEOS_NODE_BMS_GATEWAY) {
         return DEOS_TRANSPORT_CAN_FD;
     }
     return DEOS_TRANSPORT_UNKNOWN;
@@ -113,9 +96,9 @@ int TransportManager::init_all(AutonomyLivenessCallback autonomy_liveness_cb,
     deos_router_set_lookup_fn(routing_policy);
     deos_router_set_ingress_filter(AccessPolicy::check_ingress);
 
-    app_transports_[0] = {"ETH_TEXTUAL", &eth_textual_, false};
-    app_transports_[1] = {"ETH_ROS_BRIDGE", &eth_ros_bridge_, false};
-    app_transports_[2] = {"UART_LORA", &uart_lora_, false};
+    app_transports_[0] = {"ETH_ROS_BRIDGE", &eth_ros_bridge_, false};
+    app_transports_[1] = {"UART_LORA", &uart_lora_, false};
+    app_transports_[2] = {"USB_CDC", &usb_cdc_, false};
 
     /*
      * Phase 1A: Initialize and register all application-owned transports BEFORE starting CAN-FD.
@@ -129,6 +112,11 @@ int TransportManager::init_all(AutonomyLivenessCallback autonomy_liveness_cb,
             LOG_ERR("Transport %s init failed (%d); continuing in degraded mode",
                     app_transports_[i].name, rc);
         }
+    }
+
+    /* Enable promiscuous traffic mirror onto User USB CDC ACM when available */
+    if (app_transports_[2].initialized) {
+        (void)deos_router_set_mirror_transport(DEOS_TRANSPORT_USB_CDC);
     }
 
     /* Phase 1B: Initialize primary CAN-FD vehicle backbone last */

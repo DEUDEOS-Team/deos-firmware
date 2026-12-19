@@ -19,7 +19,7 @@ class AccessPolicy {
 public:
     enum class Role : uint8_t {
         NONE = 0,
-        OPERATOR,    /* GROUND_CONTROL (LoRa), TEXTUAL / DIAG_TOOL (Ethernet) */
+        OPERATOR,    /* GROUND_CONTROL (LoRa), DIAG_TOOL (User USB CDC) */
         AUTONOMY,    /* ROS_BRIDGE (Raspberry Pi) */
         VEHICLE_ECU, /* On-vehicle CAN-FD ECUs (TRACTION, STEERING, BRAKE, BMS_*) */
     };

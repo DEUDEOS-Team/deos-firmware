@@ -14,6 +14,7 @@
 / {
     aliases {
         lora-uart = &lpuart1;
+        usb-diag-uart = &cdc_acm_uart0;
         imu-i2c = &i2c1;
         imu-accel-int1 = &gy85_accel_int1;
         imu-gyro-int1 = &gy85_gyro_int1;
@@ -27,6 +28,16 @@
             gpios = <&gpiob 14 GPIO_ACTIVE_HIGH>;
             label = "User LD3";
         };
+    };
+};
+
+/* User USB CDC ACM Diagnostic & Traffic Mirror Transport (PA11/PA12) */
+&zephyr_udc0 {
+    status = "okay";
+
+    cdc_acm_uart0: cdc_acm_uart0 {
+        compatible = "zephyr,cdc-acm-uart";
+        label = "DEOS Main USB CDC-ACM";
     };
 };
 
