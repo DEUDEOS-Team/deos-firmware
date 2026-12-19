@@ -5,8 +5,8 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 6fad34cefa45f2edbc784af406723fbc875feb9c
-  docs: d1084fd682a1c73605d1028ca734e0941150f6dc
+  firmware: 920f0bd196375346886e0a8280833c4d67b04b8e
+  docs: 070818df83397f3f96c745235247dea2059c465b
   deos_core: 62c8f954286be09a842f9edf3a3f81589fc16592
   deos_protocol: bea6940b2128fbee527f405bc1b647a065e6e647
   deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
