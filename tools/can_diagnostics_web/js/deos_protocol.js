@@ -126,6 +126,7 @@ export const COMMANDS = {
     0x01: 'GET_HEALTH',
     0x02: 'GET_FAULTS',
     0x03: 'CLEAR_FAULTS',
+    0x04: 'GET_NET_STATS',
   },
   0x07: {
     0x01: 'IMU_DATA',
@@ -190,6 +191,15 @@ export const RESULT_CODES = {
   0x05: 'BUSY',
   0x06: 'NOT_READY',
   0x07: 'INTERNAL_ERROR',
+};
+
+export const TRANSPORTS = {
+  0x00: 'LOCAL',
+  0x01: 'CAN_FD',
+  0x02: 'USB_CDC',
+  0x03: 'ETH_ROS_BRIDGE',
+  0x04: 'UART_LORA',
+  0xFF: 'END_OF_LIST',
 };
 
 export const LIGHT_IDS = {
@@ -856,6 +866,39 @@ export function decodePayload(msg) {
         last_occurrence_ms: `${lastTimeMs} ms`,
       },
       rawValues: { faultId, name, severityCode, severity: sev, stateCode, state: st, count, lastTimeMs },
+    };
+  }
+
+  // DIAGNOSTIC (0x06) — GET_NET_STATS response (30 bytes packed)
+  if (service === 0x06 && command === 0x04 && messageClass === 0x5 && payloadLen >= 30) {
+    const resCode = dv.getUint8(0);
+    const resName = RESULT_CODES[resCode] ?? hex(resCode);
+    const trpId = dv.getUint8(1);
+    const trpName = TRANSPORTS[trpId] ?? hex(trpId);
+    const rxFrames = dv.getUint32(2, true);
+    const txFrames = dv.getUint32(6, true);
+    const rxBytes = dv.getUint32(10, true);
+    const txBytes = dv.getUint32(14, true);
+    const droppedNoRoute = dv.getUint32(18, true);
+    const droppedQueueFull = dv.getUint32(22, true);
+    const crcErrors = dv.getUint32(26, true);
+    return {
+      kind: 'net_stats',
+      summary: trpId === 0xFF
+        ? 'NET_STATS END_OF_LIST'
+        : `${trpName}: RX ${rxFrames} (${rxBytes} B) | TX ${txFrames} (${txBytes} B) | Drop(R:${droppedNoRoute} Q:${droppedQueueFull}) CRC:${crcErrors}`,
+      fields: {
+        result: resName,
+        transport: `${trpName} (${hex(trpId)})`,
+        rx_frames: `${rxFrames}`,
+        tx_frames: `${txFrames}`,
+        rx_bytes: `${rxBytes} B`,
+        tx_bytes: `${txBytes} B`,
+        dropped_no_route: `${droppedNoRoute}`,
+        dropped_queue_full: `${droppedQueueFull}`,
+        crc_errors: `${crcErrors}`,
+      },
+      rawValues: { resCode, trpId, trpName, rxFrames, txFrames, rxBytes, txBytes, droppedNoRoute, droppedQueueFull, crcErrors },
     };
   }
 

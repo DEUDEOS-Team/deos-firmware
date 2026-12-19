@@ -5,11 +5,11 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: d2b75010624a74cd2c776dc83045c12805e544df
+  firmware: 9b46507f5c02051af7b9faa1d6be85c25fb64c5e
   docs: da7e2d52b956cf5506b85e13a3530bdc7f1dc641
-  deos_core: fcac4b282c927ada4202ba5fe1f7a9062256ac53
-  deos_protocol: 02920d9b076c9038f04146db1e2680bafd9e0615
-  deos_transport_can: 9347dface06b3a19f42dd8b385a21a108ba9dab2
+  deos_core: f47f99fcf32604d7040103c1ae881ec7f815a329
+  deos_protocol: bea6940b2128fbee527f405bc1b647a065e6e647
+  deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
 confidence_rule: source-code-overrides-this-file
 ```
 
@@ -146,7 +146,7 @@ STEERING_0x02: {SET_TARGET_ANGLE: 0x01, GET_STATUS: 0x02, SET_MODE: 0x04}
 BRAKE_0x03: {SET_TARGET: 0x01, GET_STATUS: 0x02, SET_MODE: 0x04, SET_PARK: 0x05, SET_PREFILL: 0x06}
 BMS_0x04: {GET_STATUS: 0x01, STATUS: 0x02, GET_CELL_VOLTAGES: 0x03, CELL_VOLTAGE: 0x04, GET_TEMPERATURES: 0x05, TEMPERATURE: 0x06, GET_BALANCING: 0x07, BALANCING: 0x08}
 CALIBRATION_0x05: {START: 0x01, ABORT: 0x02, GET_STATUS: 0x03, SAVE_RESULT: 0x04, CLEAR_RESULT: 0x05}
-DIAGNOSTIC_0x06: {GET_HEALTH: 0x01, GET_FAULTS: 0x02, CLEAR_FAULTS: 0x03}
+DIAGNOSTIC_0x06: {GET_HEALTH: 0x01, GET_FAULTS: 0x02, CLEAR_FAULTS: 0x03, GET_NET_STATS: 0x04}
 SENSORS_0x07: {IMU_DATA: 0x01}
 LIGHTING_0x08: {TURN_ON: 0x01, TURN_OFF: 0x02, GET_STATUS: 0x03, STATUS: 0x04}
 PARAMETER_COMMON: {GET: 0xE0, SET: 0xE1, SAVE: 0xE2, RESTORE_DEFAULTS: 0xE3, GET_INFO: 0xE4}
@@ -169,7 +169,7 @@ deos_init(config)
 
 Rules:
 
-- `deos_init` registers the primary local node and initializes faults, dispatch, router, and subscriptions.
+- `deos_init` registers the primary local node and initializes faults, dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_GET_NET_STATS` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single `transport_id` or a 20 ms-paced list + `0xFF` sentinel for all physical transports), and subscriptions.
 - Hosted nodes require `hosted_nodes_enabled=true`; register them before `deos_start`.
 - `deos_send` sends as the primary node. `deos_send_from_node` requires the source to be a registered local node.
 - `deos_send_response` addresses the original source and prepends a one-byte `deos_result_t` to optional response data.

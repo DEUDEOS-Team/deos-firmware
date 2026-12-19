@@ -189,6 +189,7 @@ int MainApp::init() {
     /* Node identity and capability metadata (GET_NODE_INFO) */
     const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
                                         (1U << DEOS_SERVICE_CALIBRATION) |
+                                        (1U << DEOS_SERVICE_DIAGNOSTIC) |
                                         (1U << DEOS_SERVICE_LIGHTING);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0, supported_services);
 

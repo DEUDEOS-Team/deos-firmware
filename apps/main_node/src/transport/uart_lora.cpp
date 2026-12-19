@@ -60,6 +60,7 @@ int UartLora::send(const deos_message_t *msg) {
 
     if (k_msgq_put(&m_tx_q, &item, K_NO_WAIT) != 0) {
         LOG_WRN("LoRa TX queue full, dropping message");
+        deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
         deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
         return -ENOSPC;
     }
@@ -73,6 +74,7 @@ void UartLora::queue_ack(uint16_t crc) {
 
     if (k_msgq_put(&m_tx_q, &item, K_NO_WAIT) != 0) {
         LOG_WRN("LoRa TX queue full, dropping ACK for CRC 0x%04X", crc);
+        deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
         deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
     }
 }
@@ -154,6 +156,7 @@ void UartLora::send_lora_frame(uint8_t flag, const uint8_t *payload, uint8_t len
             uart_irq_tx_enable(m_uart_dev);
             if (k_sem_take(&m_tx_space_sem, K_MSEC(50)) != 0) {
                 LOG_WRN("LoRa UART TX ring buffer stalled, dropping remainder");
+                deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
                 deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
                 break;
             }
@@ -235,6 +238,7 @@ void UartLora::rx_thread() {
     while (1) {
         if (atomic_cas(&m_rx_overflow, 1, 0)) {
             LOG_WRN("LoRa RX ring buffer overflow");
+            deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
             deos_fault_raise(DEOS_FAULT_LORA_RX_BUFFER_OVERFLOW, DEOS_FAULT_SEVERITY_WARNING);
         }
 
@@ -309,6 +313,7 @@ void UartLora::rx_thread() {
                             deos_feed_frame(rx_buf, rx_len, DEOS_TRANSPORT_UART_LORA);
                         } else {
                             LOG_WRN("LoRa frame too short for DEOS header (len=%u)", rx_len);
+                            deos_net_stats_record_crc_error(DEOS_TRANSPORT_UART_LORA);
                             deos_fault_raise(DEOS_FAULT_LORA_FRAME_MALFORMED,
                                              DEOS_FAULT_SEVERITY_WARNING);
                         }
@@ -316,6 +321,7 @@ void UartLora::rx_thread() {
                 } else {
                     LOG_WRN("LoRa CRC mismatch (calc=0x%04X, rx=0x%04X, flag=0x%02X, len=%u)",
                             calc_crc, rx_crc, rx_flag, rx_len);
+                    deos_net_stats_record_crc_error(DEOS_TRANSPORT_UART_LORA);
                     deos_fault_raise(DEOS_FAULT_LORA_CRC_MISMATCH, DEOS_FAULT_SEVERITY_WARNING);
                 }
 

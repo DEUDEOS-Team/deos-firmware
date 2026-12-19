@@ -60,6 +60,7 @@ int UsbCdcTransport::send(const deos_message_t *msg) {
     if (k_msgq_put(&tx_q_, &item, K_NO_WAIT) != 0) {
         /* Best-effort diagnostic tap: drop silently when host is absent or slow */
         atomic_inc(&tx_drop_count_);
+        deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_USB_CDC);
     }
     return 0;
 }
@@ -71,6 +72,7 @@ void UsbCdcTransport::queue_ack(uint16_t acked_crc) {
 
     if (k_msgq_put(&tx_q_, &item, K_NO_WAIT) != 0) {
         atomic_inc(&tx_drop_count_);
+        deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_USB_CDC);
     }
 }
 
@@ -136,6 +138,7 @@ void UsbCdcTransport::send_wire_packet(uint8_t flag, const uint8_t *payload, siz
     if (ring_buf_space_get(&tx_rb_) < wire_len) {
         irq_unlock(key);
         atomic_inc(&tx_drop_count_);
+        deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_USB_CDC);
         return;
     }
     (void)ring_buf_put(&tx_rb_, wire, static_cast<uint32_t>(wire_len));
@@ -210,6 +213,7 @@ void UsbCdcTransport::rx_thread() {
 
         const atomic_val_t rx_drops = atomic_set(&rx_drop_count_, 0);
         if (rx_drops > 0) {
+            deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_USB_CDC);
             LOG_WRN("User USB CDC RX ring overflow: dropped %ld byte(s)",
                     static_cast<long>(rx_drops));
         }
@@ -240,6 +244,7 @@ void UsbCdcTransport::rx_thread() {
                 rx_len = b;
                 frame_pos = 0U;
                 if (rx_len > kUniversalMaxLen) {
+                    deos_net_stats_record_crc_error(DEOS_TRANSPORT_USB_CDC);
                     LOG_WRN("USB CDC RX invalid frame length: %u (max %u)",
                             rx_len, static_cast<unsigned>(kUniversalMaxLen));
                     state = (b == kMagic1) ? RxState::MAGIC_2 : RxState::MAGIC_1;
@@ -272,6 +277,7 @@ void UsbCdcTransport::rx_thread() {
                 }
 
                 if (calc_crc != rx_crc) {
+                    deos_net_stats_record_crc_error(DEOS_TRANSPORT_USB_CDC);
                     LOG_WRN("USB CDC RX CRC mismatch: rx=0x%04X calc=0x%04X flag=0x%02X len=%u",
                             rx_crc, calc_crc, rx_flag, rx_len);
                 } else {
@@ -282,8 +288,10 @@ void UsbCdcTransport::rx_thread() {
                     if (rx_flag == kFlagIsAck) {
                         /* L2 ACK consumed; do not decode as DEOS message */
                     } else if (rx_len < DEOS_UNIVERSAL_HEADER_SIZE) {
+                        deos_net_stats_record_crc_error(DEOS_TRANSPORT_USB_CDC);
                         LOG_WRN("USB CDC RX frame too short (len=%u)", rx_len);
                     } else if (deos_frame_decode(frame_buf, rx_len, &msg) != 0) {
+                        deos_net_stats_record_crc_error(DEOS_TRANSPORT_USB_CDC);
                         LOG_WRN("USB CDC RX deos_frame_decode failed (len=%u)", rx_len);
                     } else {
                         deos_feed_message(&msg, DEOS_TRANSPORT_USB_CDC);

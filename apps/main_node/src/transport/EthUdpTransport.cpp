@@ -24,6 +24,7 @@ int EthUdpTransport::send(const deos_message_t *msg) {
 
     if (k_msgq_put(&tx_q_, msg, K_NO_WAIT) != 0) {
         LOG_WRN("%s TX queue full, dropping message", cfg_.label);
+        deos_net_stats_record_drop_queue_full(cfg_.transport_id);
         deos_fault_raise(DEOS_FAULT_ETH_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
         return -ENOSPC;
     }
@@ -109,6 +110,7 @@ void EthUdpTransport::rx_thread() {
             rx_len > sizeof(rx_buf) - 1U ||
             received != static_cast<int>(rx_len) + 1) {
             LOG_WRN("%s invalid UDP frame (len=%u, rx=%d)", cfg_.label, rx_len, received);
+            deos_net_stats_record_crc_error(cfg_.transport_id);
             deos_fault_raise(DEOS_FAULT_ETH_FRAME_DECODE_ERR, DEOS_FAULT_SEVERITY_WARNING);
             continue;
         }
@@ -117,6 +119,7 @@ void EthUdpTransport::rx_thread() {
         const int dec_rc = deos_frame_decode(rx_buf + 1, rx_len, &decoded);
         if (dec_rc != 0) {
             LOG_WRN("%s corrupt DEOS frame (%d)", cfg_.label, dec_rc);
+            deos_net_stats_record_crc_error(cfg_.transport_id);
             deos_fault_raise(DEOS_FAULT_FRAME_DECODE_FAILED, DEOS_FAULT_SEVERITY_WARNING);
             continue;
         }
