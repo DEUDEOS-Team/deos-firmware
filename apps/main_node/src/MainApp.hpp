@@ -53,7 +53,7 @@ private:
                           deos_node_id_t requester);
     void propagate_state_unicast(deos_state_t new_state,
                                  deos_node_id_t requester,
-                                 bool skip_can_safety_nodes) const;
+                                 bool skip_can_nodes) const;
 
     ModeManager mode_manager_;
     NodeSupervisor node_supervisor_;

@@ -117,7 +117,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
 
 void MainApp::propagate_state_unicast(deos_state_t new_state,
                                       deos_node_id_t requester,
-                                      bool skip_can_safety_nodes) const {
+                                      bool skip_can_nodes) const {
     const deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
                                      ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
     const uint8_t state_byte = static_cast<uint8_t>(new_state);
@@ -127,9 +127,14 @@ void MainApp::propagate_state_unicast(deos_state_t new_state,
         (void)deos_state_set_for_node(DEOS_NODE_IMU, new_state);
     }
 
-    auto send_state = [&](deos_node_id_t dst) {
+    static constexpr deos_node_id_t kActiveNodes[] = DEOS_VEHICLE_ALL_ACTIVE_NODES;
+    for (deos_node_id_t dst : kActiveNodes) {
         if (dst == DEOS_NODE_MAIN_STM32 || dst == DEOS_NODE_IMU || dst == requester) {
-            return;
+            continue;
+        }
+        if (skip_can_nodes &&
+            TransportManager::routing_policy(dst) == DEOS_TRANSPORT_CAN_FD) {
+            continue;
         }
         const int ret = deos_send(dst, prio, DEOS_CLASS_COMMAND,
                                   DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
@@ -138,19 +143,6 @@ void MainApp::propagate_state_unicast(deos_state_t new_state,
             LOG_WRN("Failed to send unicast state %s to %s (0x%02X): %d",
                     deos_state_name(new_state), deos_node_name(dst), dst, ret);
         }
-    };
-
-    if (!skip_can_safety_nodes) {
-        static constexpr deos_node_id_t kSafetyNodes[] = DEOS_VEHICLE_SAFETY_NODES;
-        for (deos_node_id_t dst : kSafetyNodes) {
-            send_state(dst);
-        }
-    }
-
-    /* Notify off-vehicle peers (ROS 2 Bridge & Ground Control) from vehicle/topology.h */
-    static constexpr deos_node_id_t kExternalPeers[] = DEOS_VEHICLE_EXTERNAL_PEERS;
-    for (deos_node_id_t dst : kExternalPeers) {
-        send_state(dst);
     }
 }
 
@@ -162,13 +154,11 @@ void MainApp::on_state_changed(deos_state_t old_state,
     LOG_INF("System State changed to: %s (requester=%s)",
             deos_state_name(new_state), deos_node_name(requester));
 
-    const bool from_remote_vehicle_ecu =
-        (requester != DEOS_NODE_MAIN_STM32 &&
-         requester != DEOS_NODE_IMU &&
-         deos_vehicle_is_safety_node(requester));
+    const bool from_remote_can_ecu =
+        (TransportManager::routing_policy(requester) == DEOS_TRANSPORT_CAN_FD);
 
-    /* Record diagnostic escalation fault on MAIN_STM32 when a remote ECU triggers FAULT */
-    if (new_state == DEOS_STATE_FAULT && from_remote_vehicle_ecu) {
+    /* Record diagnostic escalation fault on MAIN_STM32 when a remote CAN ECU triggers FAULT */
+    if (new_state == DEOS_STATE_FAULT && from_remote_can_ecu) {
         deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
     }
 
@@ -176,16 +166,16 @@ void MainApp::on_state_changed(deos_state_t old_state,
      * Do NOT propagate Main's own local INIT -> STANDBY boot completion, so endpoints
      * still running their own hardware self-tests in INIT are never forced into STANDBY.
      *
-     * When a remote vehicle ECU directly escalated FAULT to all DEOS_VEHICLE_SAFETY_NODES
-     * over CAN-FD, skip re-sending to CAN safety nodes (preventing duplicate CAN fan-out)
-     * while still aligning local IMU and notifying off-vehicle peers (ROS_BRIDGE / GCS).
+     * When a remote CAN ECU escalated FAULT directly to all DEOS_VEHICLE_ALL_ACTIVE_NODES,
+     * skip re-sending over CAN-FD while still aligning local IMU and sending once to
+     * non-CAN routes (ROS_BRIDGE / GROUND_CONTROL).
      */
     const bool is_local_boot_standby =
         (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
     if (!is_local_boot_standby) {
-        const bool skip_can_safety_nodes =
-            (new_state == DEOS_STATE_FAULT && from_remote_vehicle_ecu);
-        propagate_state_unicast(new_state, requester, skip_can_safety_nodes);
+        const bool skip_can_nodes =
+            (new_state == DEOS_STATE_FAULT && from_remote_can_ecu);
+        propagate_state_unicast(new_state, requester, skip_can_nodes);
     }
 }
 
