@@ -6,6 +6,7 @@ Referans şablonlar:
 - C uç düğüm şablonu: `apps/traction/src/main.c`
 - Modüler C++17 OOP kalıbı: `apps/main_node/src/`
 - Ortak araç güvenlik konfigürasyonu: `apps/common/include/vehicle/safety_config.h`
+- Ortak araç aktif düğüm topolojisi: `apps/common/include/vehicle/topology.h`
 
 ---
 
@@ -27,7 +28,7 @@ apps/<node_name>/
   - `zephyr_include_directories(../../lib/deos_core/include)` (ve `deos_protocol`, `deos_transport_can`)
   - C++17 kullanılıyorsa `-fno-threadsafe-statics`
 - **Asla `printf()` kullanmayın** — yalnızca Zephyr `<zephyr/logging/log.h>` (`LOG_INF`, `LOG_WRN`, `LOG_ERR`) kullanın.
-- Kütüphane header'larını daima sistem yolu ile ekleyin: `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`.
+- Kütüphane header'larını daima sistem yolu ile ekleyin: `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`, `<vehicle/topology.h>`.
 
 ---
 
@@ -43,14 +44,17 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
    Tek satırda ortak güvenlik konfigürasyonundan beslenin — el ile eksik allowlist yazmayın:
    ```c
    #include <vehicle/safety_config.h>
+   #include <vehicle/topology.h>
 
    /* Tek düğümlü kartlarda: */
    deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING);
+   deos_vehicle_configure_topology();
 
    /* Çoklu hosted düğümlü kartlarda (örn. bms_gateway): */
    deos_vehicle_configure_all_endpoint_state_sources();
+   deos_vehicle_configure_topology();
    ```
-   > **Neden kritik?** `MAIN_STM32`, `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
+   > **Neden kritik?** `MAIN_STM32`, `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar. `deos_vehicle_configure_topology()` ise acil `CRITICAL` fault unicast hedef listesini (`DEOS_VEHICLE_SAFETY_NODES`) ve otomatik `ERROR`/`CRITICAL` `FAULT_EVENT (0x05)` bildirim hedeflerini (`DEOS_VEHICLE_FAULT_EVENT_TARGETS`) tek kaynaktan core'a yükler.
 6. **Durum callback'leri (`deos_state_set_callbacks`):**
    - `on_change`: `SAFE`, `FAULT`, `STANDBY` veya `CALIBRATING` durumuna geçildiğinde **aktüatör/motor/PWM çıkışını ağ paketinden ÖNCE derhal keser** (fail-safe).
    - `on_validate` (opsiyonel): düğüme özel geçiş ön koşulları (ör. kalibrasyon/donanım hazırlığı).
@@ -75,7 +79,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
 - **Komut Zaman Aşımı (Command Timeout Watchdog):**
   - Aktüatör düğümleri (`steering`, `brake`, `traction`), `ACTIVE` modda belirli süre boyunca (ör. parametre `CMD_TIMEOUT_MS`) yeni kontrol komutu gelmezse çıkışı güvenli pozisyona/sıfıra çekip fault yükseltmelidir.
 - **`SAFE` vs `FAULT` Ayrımı:**
-  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak `DEOS_STATE_FAULT` geçişini yapar ve `MAIN_STM32`'ye acil unicast bildirir; `MAIN_STM32` tüm araca unicast fan-out yapar).
+  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak yerel `DEOS_STATE_FAULT` geçişini yapar, `DEOS_VEHICLE_SAFETY_NODES` içindeki tüm araç düğümlerine doğrudan `PRIO_EMERGENCY` unicast `SET_STATE(FAULT)` gönderir ve `DEOS_VEHICLE_FAULT_EVENT_TARGETS` hedeflerine `DEOS_CMD_DIAG_FAULT_EVENT (0x05)` olayı iter).
   - `DEOS_STATE_SAFE` yalnızca operatör komutları ve **fiziksel E-STOP mantar butonu** içindir.
 - **Bu düğüm fiziksel E-STOP mantar butonu taşıyacaksa:**
   1. `apps/common/include/vehicle/safety_config.h` içindeki `DEOS_VEHICLE_ESTOP_OWNERS` listesine bu düğümü ekleyin (ve `apps/main_node/src/AppConfig.hpp` içindeki `kCriticalEcuProfiles[]`'da bulunduğundan emin olun).

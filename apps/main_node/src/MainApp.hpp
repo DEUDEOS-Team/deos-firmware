@@ -51,7 +51,9 @@ private:
     void on_state_changed(deos_state_t old_state,
                           deos_state_t new_state,
                           deos_node_id_t requester);
-    void propagate_state_unicast(deos_state_t new_state, deos_node_id_t requester) const;
+    void propagate_state_unicast(deos_state_t new_state,
+                                 deos_node_id_t requester,
+                                 bool skip_can_safety_nodes) const;
 
     ModeManager mode_manager_;
     NodeSupervisor node_supervisor_;

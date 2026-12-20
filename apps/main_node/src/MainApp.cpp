@@ -8,6 +8,7 @@
 #include <deos/deos_storage.h>
 #include <errno.h>
 #include <vehicle/safety_config.h>
+#include <vehicle/topology.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(main_node_app, LOG_LEVEL_INF);
@@ -115,7 +116,8 @@ int MainApp::validate_state_transition(deos_state_t current_state,
 }
 
 void MainApp::propagate_state_unicast(deos_state_t new_state,
-                                      deos_node_id_t requester) const {
+                                      deos_node_id_t requester,
+                                      bool skip_can_safety_nodes) const {
     const deos_priority_t prio = (new_state == DEOS_STATE_SAFE || new_state == DEOS_STATE_FAULT)
                                      ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
     const uint8_t state_byte = static_cast<uint8_t>(new_state);
@@ -126,7 +128,7 @@ void MainApp::propagate_state_unicast(deos_state_t new_state,
     }
 
     auto send_state = [&](deos_node_id_t dst) {
-        if (dst == DEOS_NODE_MAIN_STM32 || dst == requester) {
+        if (dst == DEOS_NODE_MAIN_STM32 || dst == DEOS_NODE_IMU || dst == requester) {
             return;
         }
         const int ret = deos_send(dst, prio, DEOS_CLASS_COMMAND,
@@ -138,15 +140,18 @@ void MainApp::propagate_state_unicast(deos_state_t new_state,
         }
     };
 
-    /* Fan out to all supervised critical CAN ECUs + BMS Gateway primary node */
-    for (size_t i = 0U; i < AppConfig::kCriticalEcuCount; i++) {
-        send_state(AppConfig::kCriticalEcuProfiles[i].node_id);
+    if (!skip_can_safety_nodes) {
+        static constexpr deos_node_id_t kSafetyNodes[] = DEOS_VEHICLE_SAFETY_NODES;
+        for (deos_node_id_t dst : kSafetyNodes) {
+            send_state(dst);
+        }
     }
-    send_state(DEOS_NODE_BMS_GATEWAY);
 
-    /* Notify off-vehicle peers (ROS 2 Bridge & Ground Control) */
-    send_state(DEOS_NODE_ROS_BRIDGE);
-    send_state(DEOS_NODE_GROUND_CONTROL);
+    /* Notify off-vehicle peers (ROS 2 Bridge & Ground Control) from vehicle/topology.h */
+    static constexpr deos_node_id_t kExternalPeers[] = DEOS_VEHICLE_EXTERNAL_PEERS;
+    for (deos_node_id_t dst : kExternalPeers) {
+        send_state(dst);
+    }
 }
 
 void MainApp::on_state_changed(deos_state_t old_state,
@@ -154,16 +159,33 @@ void MainApp::on_state_changed(deos_state_t old_state,
                                deos_node_id_t requester) {
     /* Apply local safety / exterior lighting effects before any transport operation */
     lighting_controller_.update(new_state, k_uptime_get_32());
-    LOG_INF("System State changed to: %s", deos_state_name(new_state));
+    LOG_INF("System State changed to: %s (requester=%s)",
+            deos_state_name(new_state), deos_node_name(requester));
+
+    const bool from_remote_vehicle_ecu =
+        (requester != DEOS_NODE_MAIN_STM32 &&
+         requester != DEOS_NODE_IMU &&
+         deos_vehicle_is_safety_node(requester));
+
+    /* Record diagnostic escalation fault on MAIN_STM32 when a remote ECU triggers FAULT */
+    if (new_state == DEOS_STATE_FAULT && from_remote_vehicle_ecu) {
+        deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+    }
 
     /*
      * Do NOT propagate Main's own local INIT -> STANDBY boot completion, so endpoints
      * still running their own hardware self-tests in INIT are never forced into STANDBY.
+     *
+     * When a remote vehicle ECU directly escalated FAULT to all DEOS_VEHICLE_SAFETY_NODES
+     * over CAN-FD, skip re-sending to CAN safety nodes (preventing duplicate CAN fan-out)
+     * while still aligning local IMU and notifying off-vehicle peers (ROS_BRIDGE / GCS).
      */
     const bool is_local_boot_standby =
         (old_state == DEOS_STATE_INIT && new_state == DEOS_STATE_STANDBY);
     if (!is_local_boot_standby) {
-        propagate_state_unicast(new_state, requester);
+        const bool skip_can_safety_nodes =
+            (new_state == DEOS_STATE_FAULT && from_remote_vehicle_ecu);
+        propagate_state_unicast(new_state, requester, skip_can_safety_nodes);
     }
 }
 
@@ -228,8 +250,9 @@ int MainApp::init() {
     /* Hosted IMU (registers DEOS_NODE_IMU before state & E-STOP policies bind all local nodes) */
     imu_sensor_.init();
 
-    /* Centralized state machine authority (SSOT from vehicle/safety_config.h for MAIN + IMU) */
+    /* Centralized state machine authority & vehicle topology (SSOT from apps/common/include/vehicle/) */
     deos_vehicle_configure_all_endpoint_state_sources();
+    deos_vehicle_configure_topology();
     deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
     estop_coordinator_.configure_policy(node_supervisor_);
     calibration_manager_.init(estop_coordinator_);

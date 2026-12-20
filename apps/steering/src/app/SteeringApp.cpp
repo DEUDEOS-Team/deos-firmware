@@ -6,6 +6,7 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
+#include <vehicle/topology.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(steering_app, LOG_LEVEL_INF);
@@ -428,8 +429,9 @@ int SteeringApp::init() {
                                         (1U << DEOS_SERVICE_DIAGNOSTIC);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 3, 0, 0x53544552U /* 'STER' */, supported_services);
 
-    /* Configure SET_STATE + remote physical E-STOP SAFE sources from vehicle SSOT */
+    /* Configure SET_STATE / SAFE sources & vehicle emergency/fault-event topology from SSOT */
     deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING);
+    deos_vehicle_configure_topology();
     deos_state_set_callbacks(&SteeringApp::state_validate_cb,
                              &SteeringApp::state_change_cb,
                              this);

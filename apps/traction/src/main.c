@@ -20,6 +20,7 @@
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <vehicle/safety_config.h>
+#include <vehicle/topology.h>
 #include <stdlib.h>
 #include <errno.h>
 
@@ -582,6 +583,7 @@ int main(void)
     /* 4. Register Message Handlers */
     /* System Handlers (GET_STATE / SET_STATE handled automatically by deos_state) */
     deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_TRACTION);
+    deos_vehicle_configure_topology();
     deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
 
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
