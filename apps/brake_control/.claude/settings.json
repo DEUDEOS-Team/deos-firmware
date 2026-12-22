@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": ["Bash"],
+    "ask": [
+      "Bash(west flash *)",
+      "Bash(git push *)",
+      "Bash(rm *)",
+      "Bash(sudo *)"
+    ],
+    "deny": ["AskUserQuestion"]
+  }
+}

@@ -1,0 +1,14 @@
+/*
+ * NUCLEO-H563ZI board overlay.
+ * PB8/PB9 are i2c1 pins by default on this board. i2c1 must be disabled so
+ * FDCAN1 can use PB8 (RX) and PB9 (TX).
+ */
+
+&i2c1 {
+	status = "disabled";
+};
+
+&fdcan1 {
+	pinctrl-0 = <&fdcan1_rx_pb8 &fdcan1_tx_pb9>;
+	pinctrl-names = "default";
+};

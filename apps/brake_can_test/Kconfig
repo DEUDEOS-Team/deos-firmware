@@ -1,0 +1,12 @@
+mainmenu "Brake CAN test"
+
+config BRAKE_CAN_LOOPBACK
+	bool "Loopback mode for the brake CAN test bench"
+	depends on CAN
+	help
+	  Enable this to run the controller with CAN_MODE_LOOPBACK. The
+	  console keys 1, 2, 3, r and x send brake commands from the board
+	  itself over the internal CAN loopback. Disable this option to use
+	  an external CAN adapter.
+
+source "Kconfig.zephyr"

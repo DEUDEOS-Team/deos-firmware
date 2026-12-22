@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  brake_can_test.brake_logic:
+    tags:
+      - brake_can_test
+      - control
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

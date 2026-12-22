@@ -1,0 +1,38 @@
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	chosen {
+		zephyr,can-primary = &fdcan1;
+	};
+
+	zephyr,user {
+		io-channels = <&adc2 5>;
+		motor-in1-gpios = <&gpioa 9 GPIO_ACTIVE_HIGH>;
+		motor-in2-gpios = <&gpioa 8 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&adc2 {
+	status = "okay";
+	pinctrl-0 = <&adc2_inp5_pb1>;
+	pinctrl-names = "default";
+	st,adc-clock-source = <ASYNC>;
+	st,adc-prescaler = <6>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@5 {
+		reg = <5>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
+
+&fdcan1 {
+	status = "okay";
+	bitrate = <500000>;
+	sample-point = <875>;
+};

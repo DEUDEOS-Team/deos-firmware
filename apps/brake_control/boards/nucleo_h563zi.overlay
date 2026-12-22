@@ -1,0 +1,9 @@
+/*
+ * ==============================================================================
+ * BOARD-SPECIFIC OVERLAY FILE
+ * ==============================================================================
+ * Purpose: Determines how the skeleton (nodes and aliases) defined in the
+ * app.overlay is connected (wired) to the physical pins and hardware
+ * (UART, GPIO, etc.) of this specific board.
+ * ==============================================================================
+ */

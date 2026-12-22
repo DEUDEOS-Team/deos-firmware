@@ -1,0 +1,10 @@
+/*
+ * ==============================================================================
+ * MAIN APPLICATION OVERLAY FILE (app.overlay)
+ * ==============================================================================
+ * Purpose: This file establishes the hardware-independent "skeleton" of the app.
+ * It contains common settings that apply regardless of the board being compiled.
+ * Physical pin assignments ARE NOT MADE HERE! Pin assignments are made in the
+ * board-specific overlay files located in the 'boards/' directory.
+ * ==============================================================================
+ */
