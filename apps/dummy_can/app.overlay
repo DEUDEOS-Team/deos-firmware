@@ -1,4 +1,12 @@
-/* ANA UYGULAMA OVERLAY DOSYASI (app.overlay) */
+/*
+ * ==============================================================================
+ * ANA UYGULAMA OVERLAY DOSYASI (app.overlay)
+ * ==============================================================================
+ * Hedef: apps/brake_can_test ile birebir uyumlu Classic CAN (500 kbps, SP 87.5%)
+ * Fiziksel pin atamalari boards/<board>.overlay icinde (main_node referansli).
+ * ==============================================================================
+ */
+
 / {
     chosen {
         zephyr,can-primary = &fdcan1;
@@ -8,5 +16,5 @@
 &fdcan1 {
     status = "okay";
     bitrate = <500000>;
-    bitrate-data = <2000000>;
+    sample-point = <875>;
 };

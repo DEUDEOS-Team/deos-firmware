@@ -5,7 +5,7 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: 920f0bd196375346886e0a8280833c4d67b04b8e
+  firmware: 54d3e91b760bfa4d12b566fe05cf830e1b9b7a92
   docs: 070818df83397f3f96c745235247dea2059c465b
   deos_core: 62c8f954286be09a842f9edf3a3f81589fc16592
   deos_protocol: bea6940b2128fbee527f405bc1b647a065e6e647
@@ -51,9 +51,10 @@ apps/                       independently built Zephyr applications
   bms_gateway/              CAN-FD hosted-node gateway for BMS_MAIN and BMS_AUX
   steering/                 CAN-FD steering endpoint (ZYT52 QDEC encoder + Hall zero-recalibration)
   brake/                    placeholder directory; no buildable application at snapshot
+  brake_can_test/           standalone Classic CAN (500 kbps) brake linear-actuator bench test app
   diagnosis_control_node/   bidirectional CAN-FD <-> User USB CDC ACM diagnostic bridge node
   diagnosis_active_node/    active DIAG_TOOL (0xF0) CAN-FD bridge + SD logger + on-command fault sweep
-  dummy_can/                CAN diagnostic/test node
+  dummy_can/                Classic CAN (500 kbps) bench controller targeting apps/brake_can_test (NUCLEO-H563ZI PD0/PD1)
   dummy_uart/               UART/frame test application
   lora_transmitter/         standalone LoRa transport test application
   simple_uart_listener/     standalone UART listener
@@ -121,7 +122,7 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 | `0x20` | `DEOS_NODE_BMS_MAIN` | hosted by `bms_gateway`; CAN-FD |
 | `0x21` | `DEOS_NODE_BMS_AUX` | hosted by `bms_gateway`; CAN-FD |
 | `0x30` | `DEOS_NODE_BMS_GATEWAY` | physical `apps/bms_gateway`; CAN-FD |
-| `0xF0` | `DEOS_NODE_DIAG_TOOL` | User USB CDC ACM diagnostic tool on `main_node` (`USB_CDC`) and CAN-FD diagnostic bridges (`apps/diagnosis_control_node`, `dummy_can`); `Role::OPERATOR` |
+| `0xF0` | `DEOS_NODE_DIAG_TOOL` | User USB CDC ACM diagnostic tool on `main_node` (`USB_CDC`) and CAN-FD diagnostic bridges (`apps/diagnosis_control_node`, `apps/diagnosis_active_node`); `Role::OPERATOR` |
 | `0xFE` | `DEOS_NODE_CAN_BROADCAST` | local delivery plus CAN-only forwarding |
 | `0xFF` | `DEOS_NODE_GLOBAL_BROADCAST` | local delivery plus all registered physical transports except ingress |
 
@@ -332,7 +333,7 @@ Modular C++17 SOLID architecture isolating all Devicetree/Zephyr hardware bindin
 ### incomplete_or_test_apps
 
 - `brake`: placeholder at snapshot.
-- `dummy_can`: diagnostic integration/test behavior, not production node architecture.
+- `dummy_can`: standalone Classic CAN (500 kbps, SP 87.5%, FDCAN1 PD0/PD1 matching `main_node`) bench controller for `apps/brake_can_test` (50 ms periodic `0x00831203` commands, `0x0C830012` status RX, `0x01C01203`/`0x01C00312` PING/PONG, console keys `0/1/2/3/e/r/p/x` + `sw0` button toggle; does not link `deos_core`).
 - UART/LoRa sample apps: physical/framing experiments, not replacements for `main_node` transport.
 
 ## NEW_NODE_RECIPE
