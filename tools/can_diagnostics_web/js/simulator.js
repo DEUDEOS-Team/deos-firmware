@@ -8,6 +8,10 @@
 
 import {
   DEOS_PROTOCOL_VERSION,
+  OTA_STATUS_FLAG_CONFIRMED,
+  OTA_STATUS_FLAG_ENABLED,
+  OTA_STATUS_FLAG_UPGRADE_PENDING,
+  crc16CcittFalse,
   encodeUniversalFrame,
   wrapUartFrame,
 } from './deos_protocol.js?v=3';
@@ -19,6 +23,139 @@ export class DeosBusSimulator {
     this.tick = 0;
     this.seq = 0;
     this.startTime = Date.now();
+    this.ota = {
+      mode: 0,
+      state: 0,
+      err: 0,
+      confirmed: true,
+      pending: false,
+      written: 0,
+      expected: 0,
+      owner: 0,
+      ver: [2, 0, 0],
+      pendingVer: [2, 0, 0],
+    };
+  }
+
+  handleOutgoing({ destination, source, service, command, messageClass, payload }) {
+    const reply = (res, extra = new Uint8Array(0)) => {
+      const out = new Uint8Array(1 + extra.length);
+      out[0] = res;
+      out.set(extra, 1);
+      setTimeout(() => {
+        if (!this.running) return;
+        this.#emit({
+          priority: 4,
+          messageClass: 0x5,
+          service,
+          source: destination,
+          destination: source,
+          command,
+          payload: out,
+        });
+      }, 4);
+    };
+
+    if (service === 0x00 && command === 0x02 && messageClass === 0x1) {
+      this.ota.mode = payload[0] ?? 0;
+      reply(0, new Uint8Array([this.ota.mode]));
+      return true;
+    }
+    if (service !== 0x0B) return false;
+
+    if (command === 0x01 && messageClass === 0x4) {
+      const buf = new ArrayBuffer(16);
+      const dv = new DataView(buf);
+      let flags = OTA_STATUS_FLAG_ENABLED;
+      if (this.ota.confirmed) flags |= OTA_STATUS_FLAG_CONFIRMED;
+      if (this.ota.pending) flags |= OTA_STATUS_FLAG_UPGRADE_PENDING;
+      dv.setUint8(0, this.ota.state);
+      dv.setUint8(1, this.ota.err);
+      dv.setUint8(2, flags);
+      dv.setUint8(3, 0x01); // STM32H5
+      dv.setUint32(4, this.ota.written, true);
+      dv.setUint32(8, this.ota.expected, true);
+      dv.setUint8(12, this.ota.ver[0]);
+      dv.setUint8(13, this.ota.ver[1]);
+      dv.setUint8(14, this.ota.ver[2]);
+      dv.setUint8(15, this.ota.owner);
+      reply(0, new Uint8Array(buf));
+      return true;
+    }
+    if (command === 0x02 && messageClass === 0x1) {
+      if (this.ota.mode !== 2) { reply(4); return true; }
+      const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      this.ota.expected = dv.getUint32(0, true);
+      this.ota.pendingVer = [dv.getUint8(6), dv.getUint8(7), dv.getUint8(8)];
+      this.ota.written = 0;
+      this.ota.state = 2; // RECEIVING
+      this.ota.err = 0;
+      this.ota.owner = source;
+      this.ota.pending = false;
+      const resp = new ArrayBuffer(11);
+      const rdv = new DataView(resp);
+      rdv.setUint16(0, 52, true);
+      rdv.setUint8(2, 1);
+      rdv.setUint32(3, 0, true);
+      rdv.setUint32(7, 983040, true);
+      reply(0, new Uint8Array(resp));
+      return true;
+    }
+    if (command === 0x03 && messageClass === 0x1) {
+      const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      const off = dv.getUint32(0, true);
+      const rxCrc = dv.getUint16(4, true);
+      const data = payload.subarray(6);
+      const body = new Uint8Array(4 + data.length);
+      body.set(payload.subarray(0, 4), 0);
+      body.set(data, 4);
+      const calc = crc16CcittFalse(0xFFFF, body);
+      const out = new ArrayBuffer(4);
+      if (calc !== rxCrc) {
+        new DataView(out).setUint32(0, this.ota.written, true);
+        reply(2, new Uint8Array(out));
+        return true;
+      }
+      if (off === this.ota.written) {
+        this.ota.written += data.length;
+      }
+      new DataView(out).setUint32(0, this.ota.written, true);
+      reply(0, new Uint8Array(out));
+      return true;
+    }
+    if (command === 0x04 && messageClass === 0x1) {
+      this.ota.state = 4; // READY_TO_REBOOT
+      this.ota.pending = true;
+      const out = new ArrayBuffer(4);
+      new DataView(out).setUint32(0, this.ota.written, true);
+      reply(0, new Uint8Array(out));
+      return true;
+    }
+    if (command === 0x05 && messageClass === 0x1) {
+      this.ota.state = 0;
+      this.ota.confirmed = false;
+      this.ota.pending = false;
+      this.ota.ver = [...this.ota.pendingVer];
+      this.ota.owner = 0;
+      reply(0);
+      return true;
+    }
+    if (command === 0x06 && messageClass === 0x1) {
+      this.ota.confirmed = true;
+      reply(0, new Uint8Array([1]));
+      return true;
+    }
+    if (command === 0x07 && messageClass === 0x1) {
+      this.ota.state = 0;
+      this.ota.err = 10;
+      this.ota.written = 0;
+      this.ota.expected = 0;
+      this.ota.owner = 0;
+      this.ota.pending = false;
+      reply(0);
+      return true;
+    }
+    return false;
   }
 
   start() {

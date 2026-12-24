@@ -6,6 +6,7 @@
 #include <deos/deos.h>
 #include <deos/deos_can.h>
 #include <deos/deos_dtc.h>
+#include <deos/deos_ota.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
 #include <vehicle/topology.h>
@@ -27,7 +28,7 @@ constexpr uint8_t kBoardHwType = DEOS_HW_TYPE_UNKNOWN;
 #endif
 
 constexpr uint32_t kGatewayServices =
-    (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_DIAGNOSTIC);
+    (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_DIAGNOSTIC) | (1U << DEOS_SERVICE_OTA);
 constexpr uint32_t kBmsServices =
     (1U << DEOS_SERVICE_SYSTEM) | (1U << DEOS_SERVICE_BMS) |
     (1U << DEOS_SERVICE_DIAGNOSTIC);
@@ -173,6 +174,7 @@ int main(void) {
     LOG_INF("BMS Gateway ready.");
 
     while (1) {
+        deos_ota_tick();
         g_gateway.supervise();
         g_watchdog.feed();
         k_msleep(BMS_MAIN_LOOP_PERIOD_MS);

@@ -37,6 +37,7 @@ NodeSupervisor::NodeSupervisor() {
 
 void NodeSupervisor::init(const IVehicleModeProvider &mode_provider) {
     k_mutex_init(&lock_);
+    mode_provider_ = &mode_provider;
     autonomy_monitor_.set_mode_provider(&mode_provider);
 
     k_mutex_lock(&lock_, K_FOREVER);
@@ -397,6 +398,13 @@ void NodeSupervisor::tick() {
             break;
 
         case EcuSession::TickAction::RAISE_CRITICAL_TIMEOUT_FAULT:
+            if (mode_provider_ && mode_provider_->get_mode() == DEOS_MODE_SERVICE) {
+                LOG_WRN("[WATCHDOG] ECU %s (0x%02X) silent in SERVICE mode (possible OTA reboot) -> WARNING + re-probe",
+                        deos_node_name(actions[i].node_id), actions[i].node_id);
+                deos_dtc_raise(ecu_timeout_fault_id(actions[i].node_id), DEOS_DTC_SEVERITY_WARNING);
+                send_get_state(actions[i].node_id);
+                break;
+            }
             LOG_ERR("!!! ECU WATCHDOG CRITICAL FAULT !!! %s (0x%02X) failed %lld ms recovery -> FAULT",
                     deos_node_name(actions[i].node_id), actions[i].node_id,
                     static_cast<long long>(actions[i].recovery_window_ms));

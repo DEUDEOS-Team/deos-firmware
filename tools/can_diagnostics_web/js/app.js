@@ -32,6 +32,13 @@ import {
 } from './deos_protocol.js?v=3';
 import { DeosBusSimulator } from './simulator.js?v=3';
 import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=3';
+import {
+  DeosOtaEngine,
+  bytesToHexCompact,
+  computeSha256,
+  inspectMcubootHeader,
+  parseFirmwareFile,
+} from './ota_engine.js?v=3';
 
 const MAX_PACKETS = 1500;
 const MAX_VISIBLE_ROWS = 400;
@@ -255,6 +262,14 @@ function handleFramedPacket(frameEvt) {
   }
   nodeEntry.count++;
   nodeEntry.lastSeen = now;
+
+  // Deliver OTA / MODE responses directly to the OTA engine
+  if (otaEngine.handleResponse(msg)) {
+    state.dirty.kpis = true;
+    state.dirty.nodes = true;
+    scheduleRender();
+    return;
+  }
 
   // Update telemetry & faults from decoded payloads
   const dec = msg.decoded;
@@ -848,6 +863,7 @@ function renderSubscriptions() {
 
 async function sendDeosFrame({
   destination,
+  source = 0xF0, // DEOS_NODE_DIAG_TOOL
   service,
   command,
   messageClass = 0x4, // REQUEST
@@ -855,13 +871,27 @@ async function sendDeosFrame({
   payload = new Uint8Array(0),
   ack = true,
 }) {
+  if (state.mode === 'demo') {
+    const handled = simulator.handleOutgoing({
+      destination,
+      source,
+      service,
+      command,
+      messageClass,
+      payload,
+    });
+    if (!handled) {
+      throw new Error(`Demo simulator does not handle svc=${hex(service)} cmd=${hex(command)}`);
+    }
+    return;
+  }
   if (state.mode !== 'serial' || !state.serial.port?.writable) {
     throw new Error('Serial port is not connected');
   }
   state.txSeq = (state.txSeq + 1) & 0xFF;
   const uf = encodeUniversalFrame({
     destination,
-    source: 0xF0, // DEOS_NODE_DIAG_TOOL
+    source,
     priority,
     version: DEOS_PROTOCOL_VERSION,
     messageClass,
@@ -1007,6 +1037,14 @@ function updateConnectionUi() {
     btn.disabled = state.mode !== 'serial';
   });
   setBadge(els.subTxBadge, state.mode === 'serial' ? 'SERIAL READY' : 'DISCONNECTED', state.mode === 'serial' ? 'ok' : 'muted');
+  const otaConnected = state.mode === 'serial' || state.mode === 'demo';
+  document.querySelectorAll('.ota-btn').forEach((btn) => {
+    btn.disabled = !otaConnected;
+  });
+  const otaModeBadge = $('ota-mode-badge');
+  if (otaModeBadge) {
+    setBadge(otaModeBadge, state.mode === 'serial' ? 'SERIAL READY' : (state.mode === 'demo' ? 'DEMO SIM' : 'DISCONNECTED'), state.mode === 'serial' ? 'ok' : (state.mode === 'demo' ? 'info' : 'muted'));
+  }
 }
 
 async function disconnectSerial() {
@@ -1386,6 +1424,95 @@ function bindEvents() {
   }, 500);
 }
 
+// Firmware OTA Engine & UI bindings
+const otaLogEl = $('ota-log');
+function appendOtaLog(line) {
+  if (!otaLogEl) return;
+  const ts = formatTime(new Date());
+  otaLogEl.textContent += `\n[${ts}] ${line}`;
+  otaLogEl.scrollTop = otaLogEl.scrollHeight;
+}
+
+const otaEngine = new DeosOtaEngine({
+  sendFrame: sendDeosFrame,
+  onLog: appendOtaLog,
+  onProgress: (written, total, kbps) => {
+    const pct = total > 0 ? Math.min(100, (written * 100) / total) : 0;
+    const bar = $('ota-progress-bar');
+    const txt = $('ota-progress-text');
+    const spd = $('ota-speed-text');
+    if (bar) bar.style.width = `${pct.toFixed(1)}%`;
+    if (txt) txt.textContent = `${written} / ${total} B (${pct.toFixed(1)}%)`;
+    if (spd) spd.textContent = `${kbps.toFixed(1)} KB/s`;
+  },
+  onState: (st) => {
+    const badge = $('ota-state-badge');
+    if (badge) setBadge(badge, st.stateName, st.stateCode === 5 ? 'danger' : (st.stateCode === 4 ? 'ok' : (st.stateCode > 0 ? 'info' : 'muted')));
+    const setTxt = (id, v) => { const n = $(id); if (n) n.textContent = v; };
+    setTxt('ota-st-ver', st.version);
+    setTxt('ota-st-conf', st.confirmed ? 'YES' : 'NO (TEST)');
+    setTxt('ota-st-pend', st.upgradePending ? 'YES' : 'NO');
+    setTxt('ota-st-bytes', `${st.bytesWritten} / ${st.expectedSize}`);
+    setTxt('ota-st-err', st.errName);
+    setTxt('ota-st-owner', st.sessionSrc ? hex(st.sessionSrc) : 'NONE');
+  },
+});
+
+function otaParams() {
+  return {
+    target: Number($('ota-target')?.value ?? 17),
+    source: Number($('ota-source')?.value ?? 240),
+    hwType: Number($('ota-hw-type')?.value ?? 1),
+    permanent: Boolean($('ota-permanent')?.checked),
+  };
+}
+
+function bindOtaControls() {
+  const fileInput = $('ota-file');
+  fileInput?.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    try {
+      const ab = await file.arrayBuffer();
+      const { bytes, format } = await parseFirmwareFile(file.name, ab);
+      const header = inspectMcubootHeader(bytes);
+      const sha256 = await computeSha256(bytes);
+      otaEngine.setFirmware({ bytes, header, sha256, filename: file.name, format });
+      const meta = $('ota-file-meta');
+      const shaEl = $('ota-sha256');
+      if (meta) {
+        meta.textContent = `${file.name} | ${format} | ${bytes.length} B | MCUboot Header: ${header.valid ? 'VALID (0x96F3B83D)' : 'MISSING / UNSIGNED'} | ver ${header.version.join('.')}`;
+      }
+      if (shaEl) shaEl.textContent = `SHA-256: ${bytesToHexCompact(sha256)}`;
+    } catch (err) {
+      appendOtaLog(`File parse error: ${err.message || err}`);
+    }
+  });
+
+  const guard = (fn) => async () => {
+    try { await fn(otaParams()); } catch (err) { appendOtaLog(`ERROR: ${err.message || err}`); }
+  };
+
+  $('btn-ota-mode-svc')?.addEventListener('click', guard(({ source }) => otaEngine.setMode({ source, mode: 2 })));
+  $('btn-ota-mode-man')?.addEventListener('click', guard(({ source }) => otaEngine.setMode({ source, mode: 0 })));
+  $('btn-ota-status')?.addEventListener('click', guard(({ target, source }) => otaEngine.queryStatus({ target, source })));
+  $('btn-ota-begin')?.addEventListener('click', guard(({ target, source, hwType, permanent }) => otaEngine.begin({ target, source, hwType, permanent })));
+  $('btn-ota-stream')?.addEventListener('click', guard(({ target, source }) => otaEngine.stream({ target, source })));
+  $('btn-ota-pause')?.addEventListener('click', () => otaEngine.pauseStream());
+  $('btn-ota-finish')?.addEventListener('click', guard(({ target, source }) => otaEngine.finish({ target, source })));
+  $('btn-ota-reboot')?.addEventListener('click', guard(({ target, source }) => otaEngine.reboot({ target, source, delayMs: 300 })));
+  $('btn-ota-confirm')?.addEventListener('click', guard(({ target, source }) => otaEngine.confirm({ target, source })));
+  $('btn-ota-abort')?.addEventListener('click', guard(({ target, source }) => otaEngine.abort({ target, source })));
+  $('btn-ota-auto')?.addEventListener('click', guard(async ({ target, source, hwType, permanent }) => {
+    const resB = await otaEngine.begin({ target, source, hwType, permanent });
+    if (resB !== 0) return;
+    await otaEngine.stream({ target, source });
+    if (otaEngine.offset >= (otaEngine.firmware?.length ?? 0)) {
+      await otaEngine.finish({ target, source });
+    }
+  }));
+}
+
 // Boot
 if (!('serial' in navigator)) {
   els.serialWarn.hidden = false;
@@ -1394,4 +1521,5 @@ populateFilterSelects();
 populateSubCommandOptions();
 renderSubscriptions();
 bindEvents();
+bindOtaControls();
 updateConnectionUi();

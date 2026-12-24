@@ -160,7 +160,15 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
                 return (role == Role::OPERATOR || role == Role::AUTONOMY);
             }
             if (msg.command == DEOS_CMD_SYSTEM_MODE) {
-                return (role == Role::OPERATOR);
+                if (role == Role::OPERATOR) {
+                    return true;
+                }
+                if (role == Role::AUTONOMY && msg.payload_len == 1U) {
+                    const auto req_mode = static_cast<deos_mode_t>(msg.payload[0]);
+                    return (req_mode == DEOS_MODE_SERVICE ||
+                            (req_mode == DEOS_MODE_MANUAL && current_mode() == DEOS_MODE_SERVICE));
+                }
+                return false;
             }
         }
         return true;
@@ -184,6 +192,31 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
     case DEOS_SERVICE_PARAMETERS:
         /* Parameter reads are open to valid roles; WRITE/SAVE/RESTORE_DEFAULTS are operator-only */
         return (msg.message_class == DEOS_CLASS_REQUEST || role == Role::OPERATOR);
+
+    case DEOS_SERVICE_OTA:
+        /* Status queries are open to operator & autonomy (Pi) */
+        if (msg.message_class == DEOS_CLASS_REQUEST) {
+            return (role == Role::OPERATOR || role == Role::AUTONOMY);
+        }
+        if (msg.message_class == DEOS_CLASS_COMMAND) {
+            if (role != Role::OPERATOR && role != Role::AUTONOMY) {
+                return false;
+            }
+            const deos_state_t st = deos_state_get();
+            const bool disarmed = (st == DEOS_STATE_STANDBY ||
+                                   st == DEOS_STATE_SAFE ||
+                                   st == DEOS_STATE_FAULT);
+            if (!disarmed) {
+                return false;
+            }
+            /* Post-reboot confirm works in any mode while disarmed (e.g. cold boot into MANUAL) */
+            if (msg.command == DEOS_CMD_OTA_CONFIRM) {
+                return true;
+            }
+            /* All flashing commands require DEOS_MODE_SERVICE */
+            return (current_mode() == DEOS_MODE_SERVICE);
+        }
+        return false;
 
     case DEOS_SERVICE_MOTION:
     case DEOS_SERVICE_TRACTION:

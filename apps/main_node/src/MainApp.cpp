@@ -4,6 +4,7 @@
 
 #include <deos/deos_cal.h>
 #include <deos/deos_dtc.h>
+#include <deos/deos_ota.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <errno.h>
@@ -198,7 +199,8 @@ int MainApp::init() {
     const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
                                         (1U << DEOS_SERVICE_CALIBRATION) |
                                         (1U << DEOS_SERVICE_DIAGNOSTIC) |
-                                        (1U << DEOS_SERVICE_LIGHTING);
+                                        (1U << DEOS_SERVICE_LIGHTING) |
+                                        (1U << DEOS_SERVICE_OTA);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0, supported_services);
 
     const int storage_rc = deos_storage_init();
@@ -275,6 +277,7 @@ void MainApp::run() {
 
         /* --- CALIBRATION ENGINE TICK (O(1) lockless no-op when idle) --- */
         deos_cal_tick();
+        deos_ota_tick();
 
         /* --- NODE SUPERVISOR (500 ms discovery + 2-stage recovery watchdog) --- */
         node_supervisor_.tick();

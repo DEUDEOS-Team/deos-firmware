@@ -116,14 +116,6 @@ deos_result_t ModeManager::handle_get_mode(uint8_t *out_buf, uint8_t *out_len) c
 deos_result_t ModeManager::handle_set_mode(const deos_message_t *cmd,
                                            uint8_t *out_resp_buf,
                                            uint8_t *out_resp_len) {
-    /* Defense-in-depth: only OPERATOR nodes may mutate the vehicle operating mode */
-    if (AccessPolicy::role_of(cmd->source) != AccessPolicy::Role::OPERATOR) {
-        LOG_WRN("MODE command from unauthorized source %s (0x%02X) rejected",
-                deos_node_name(cmd->source), cmd->source);
-        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
-        return DEOS_RESULT_NOT_ALLOWED;
-    }
-
     if (cmd->payload_len != 1U) {
         LOG_WRN("MODE invalid payload len: %u (from %s 0x%02X)",
                 cmd->payload_len, deos_node_name(cmd->source), cmd->source);
@@ -138,6 +130,19 @@ deos_result_t ModeManager::handle_set_mode(const deos_message_t *cmd,
                 deos_node_name(cmd->source), cmd->source);
         deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return DEOS_RESULT_OUT_OF_RANGE;
+    }
+
+    /* Defense-in-depth: OPERATOR may set any mode; AUTONOMY (Pi) may enter SERVICE or exit SERVICE -> MANUAL */
+    const AccessPolicy::Role role = AccessPolicy::role_of(cmd->source);
+    const bool autonomy_service_allowed =
+        (role == AccessPolicy::Role::AUTONOMY &&
+         (req_mode == DEOS_MODE_SERVICE ||
+          (req_mode == DEOS_MODE_MANUAL && get_mode() == DEOS_MODE_SERVICE)));
+    if (role != AccessPolicy::Role::OPERATOR && !autonomy_service_allowed) {
+        LOG_WRN("MODE(%s) command from unauthorized source %s (0x%02X) rejected",
+                mode_name(req_mode), deos_node_name(cmd->source), cmd->source);
+        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
+        return DEOS_RESULT_NOT_ALLOWED;
     }
 
     const int rc = set_mode(req_mode, cmd->source);

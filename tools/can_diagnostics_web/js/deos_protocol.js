@@ -69,6 +69,7 @@ export const SERVICES = {
   0x08: 'BMS',
   0x09: 'IMU',
   0x0A: 'LIGHTING',
+  0x0B: 'OTA',
 };
 
 export const COMMANDS = {
@@ -133,6 +134,44 @@ export const COMMANDS = {
     0x01: 'STATUS',
     0x02: 'SET_LIGHT',
   },
+  0x0B: {
+    0x01: 'STATUS',
+    0x02: 'BEGIN',
+    0x03: 'DATA',
+    0x04: 'FINISH',
+    0x05: 'REBOOT',
+    0x06: 'CONFIRM',
+    0x07: 'ABORT',
+  },
+};
+
+export const OTA_MAX_CHUNK_DATA = 52;
+export const OTA_STATUS_FLAG_CONFIRMED = 1 << 0;
+export const OTA_STATUS_FLAG_UPGRADE_PENDING = 1 << 1;
+export const OTA_STATUS_FLAG_ENABLED = 1 << 2;
+export const OTA_BEGIN_FLAG_PERMANENT = 1 << 0;
+
+export const OTA_STATES = {
+  0: 'IDLE',
+  1: 'ERASING',
+  2: 'RECEIVING',
+  3: 'VERIFYING',
+  4: 'READY_TO_REBOOT',
+  5: 'ERROR',
+};
+
+export const OTA_ERRORS = {
+  0: 'NONE',
+  1: 'BAD_STATE',
+  2: 'BAD_TARGET',
+  3: 'TOO_LARGE',
+  4: 'CRC_MISMATCH',
+  5: 'OFFSET_MISMATCH',
+  6: 'FLASH_ERROR',
+  7: 'HASH_MISMATCH',
+  8: 'BAD_HEADER',
+  9: 'GUARD_REJECTED',
+  10: 'ABORTED',
 };
 
 export const STATES = {
@@ -355,6 +394,12 @@ export const FAULT_IDS = {
   0x0805: 'DEOS_DTC_CAL_STORAGE_ERROR',
   0x0806: 'DEOS_DTC_CAL_DATA_CORRUPT',
   0x0807: 'DEOS_DTC_CAL_UNCALIBRATED',
+  0x0900: 'DEOS_DTC_OTA_SESSION_REJECTED',
+  0x0901: 'DEOS_DTC_OTA_CHUNK_CRC_ERR',
+  0x0902: 'DEOS_DTC_OTA_FLASH_WRITE_ERR',
+  0x0903: 'DEOS_DTC_OTA_INTEGRITY_FAILED',
+  0x0904: 'DEOS_DTC_OTA_BAD_OFFSET',
+  0x0905: 'DEOS_DTC_OTA_ROLLBACK_DETECTED',
 };
 
 export function hex(val, width = 2) {

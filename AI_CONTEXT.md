@@ -5,10 +5,10 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: f7b4e3858f0471de49107dfc6dc34f046d1075be
-  docs: c36c2329f63d0db5e48c441b29111c75efcd7eae
-  deos_core: 93efe6e0559cb7e0a87fecff47dc91134bec3d0d
-  deos_protocol: a01ed304a6d7eb85e5c9bad39afb2a5ed58e0831
+  firmware: 134602d
+  docs: b0fe9220d61dd81c64b48c1a029691fc792a9437
+  deos_core: a243e8131a8f1a5b4cdfe470dd56220baf24b9a0
+  deos_protocol: de8a75382243f50888d784d634d3e62a025d3cad
   deos_transport_can: 587fc0650a5db989654913385c95415109c8b621
 confidence_rule: source-code-overrides-this-file
 ```
@@ -142,6 +142,7 @@ BRAKE_0x07: {STATUS: 0x01, SET_PARK: 0x02}
 BMS_0x08: {STATUS: 0x01, CELL_VOLTAGES: 0x02, TEMPERATURES: 0x03, BALANCING: 0x04} # Batched CAN-FD + 5B bitmask
 IMU_0x09: {ALL_DATA: 0x01, ACCEL: 0x02, GYRO: 0x03, MAG: 0x04}
 LIGHTING_0x0A: {STATUS: 0x01, SET_LIGHT: 0x02} # DEOS_LIGHT_HAZARD=0x05 included
+OTA_0x0B: {STATUS: 0x01, BEGIN: 0x02, DATA: 0x03, FINISH: 0x04, REBOOT: 0x05, CONFIRM: 0x06, ABORT: 0x07} # Unicast-only, primary MCU only, no session timeout, MCUboot dual-bank + ECDSA-P256
 ```
 
 Message classes (6 zero-exception classes, CAN-priority ordered): `SETPOINT=0`, `COMMAND=1`, `EVENT=2`, `STATUS=3`, `REQUEST=4`, `RESPONSE=5`. Priorities: `EMERGENCY=0`, `CRITICAL_CONTROL=1`, `CONTROL=2`, `STATUS=3`, `SERVICE=4`, `NETWORK=5`, `LOW=6`, `BACKGROUND=7`. State values: `INIT=0`, `STANDBY=1`, `READY=2`, `ACTIVE=3`, `CALIBRATING=4`, `SAFE=5`, `FAULT=6`, `UNKNOWN=0xFF`. Modes: `MANUAL=0` (boot default), `AUTONOMOUS=1`, `SERVICE=2`, `TEST=3`, `UNKNOWN=0xFF`.
@@ -161,7 +162,7 @@ deos_init(config)
 
 Rules:
 
-- `deos_init` registers the primary local node and initializes DTCs (`deos_dtc.c`: default `DEOS_MAX_DTC_RECORDS=32`, priority-ordered eviction when full + guaranteed `CRITICAL` escalation, no severity downgrade while `ACTIVE`/`LATCHED`, 5 s console log throttling, thread-local re-entrancy guard, self-fault TX suppression, 300 ms post-`deos_start()` boot-pending flush, unsolicited 10 B `DEOS_CLASS_EVENT / DEOS_CMD_DIAG_DTC (0x01)` push on create / state change / severity escalation with severity-mapped priority [`CRITICAL=EMERGENCY`, `ERROR=STATUS`, `WARNING=LOW`, `INFO=BACKGROUND`] to `DEOS_VEHICLE_DTC_EVENT_TARGETS` from `apps/common/include/vehicle/topology.h`, standard v2.0 11 B `[0x00, 10 B]` `RESPONSE` dump @ 50 ms pacing, and `CLEAR_DTCS (0x02)` supporting both 0 B clear-all and 2 B single `dtc_id` LE), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_NET_STATS (0x03)` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions (periodic AND automatic FNV-1a 32-bit hash-based `ON_CHANGE (period_ms = 0xFFFF)` sampled every 50 ms on any telemetry handler without extra application notify code).
+- `deos_init` registers the primary local node and initializes DTCs (`deos_dtc.c`: default `DEOS_MAX_DTC_RECORDS=32`, priority-ordered eviction when full + guaranteed `CRITICAL` escalation, no severity downgrade while `ACTIVE`/`LATCHED`, 5 s console log throttling, thread-local re-entrancy guard, self-fault TX suppression, 300 ms post-`deos_start()` boot-pending flush, unsolicited 10 B `DEOS_CLASS_EVENT / DEOS_CMD_DIAG_DTC (0x01)` push on create / state change / severity escalation with severity-mapped priority [`CRITICAL=EMERGENCY`, `ERROR=STATUS`, `WARNING=LOW`, `INFO=BACKGROUND`] to `DEOS_VEHICLE_DTC_EVENT_TARGETS` from `apps/common/include/vehicle/topology.h`, standard v2.0 11 B `[0x00, 10 B]` `RESPONSE` dump @ 50 ms pacing, and `CLEAR_DTCS (0x02)` supporting both 0 B clear-all and 2 B single `dtc_id` LE), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_NET_STATS (0x03)` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), subscriptions (periodic AND automatic FNV-1a 32-bit hash-based `ON_CHANGE (period_ms = 0xFFFF)` sampled every 50 ms on any telemetry handler without extra application notify code), and optional OTA bootloader engine (`deos_ota.c`, `CONFIG_DEOS_OTA=y`: built-in `DEOS_SERVICE_OTA = 0x0B` backed by Zephyr MCUboot `SWAP_USING_MOVE` + `flash_img` on dedicated `deos_ota_wq`, zero session inactivity timeout, chunk CRC-16 + flash read-back SHA-256 + ECDSA-P256, `STANDBY`/`SAFE`/`FAULT` + `DEOS_MODE_SERVICE` gate; both `OPERATOR` and `ROS_BRIDGE` may enter `SERVICE` mode).
 - Compile-time response enforcement: register `REQUEST`/subscribable telemetry with `deos_register_telemetry_handler[_for_node](svc, cmd, fn, ctx)` (callback fills raw payload and returns `deos_result_t`; core automatically sends `RESPONSE [res, payload]` on `REQUEST` and raw `STATUS` on subscription/ON_CHANGE), register discrete `COMMAND` handlers with `deos_register_command_handler[_for_node](svc, cmd, fn, ctx)` (core automatically sends `RESPONSE [res, optional_body]` on unicast and stays silent on broadcast), and use `deos_register_handler[_for_node](svc, cmd, fn)` for fire-and-forget `SETPOINT`/`STATUS`/`EVENT`/`RESPONSE` handlers.
 - Hosted nodes require `hosted_nodes_enabled=true`; register them before `deos_start`.
 - `deos_send` sends as the primary node. `deos_send_from_node` requires the source to be a registered local node.
@@ -363,6 +364,13 @@ Never run an ambiguous root build. Use:
 ```bash
 west build -b <board> apps/<app> -d build/<app> --pristine
 west flash -d build/<app>
+```
+
+```bash
+# OTA-enabled MCUboot dual-bank build (main_node, traction, steering, bms_gateway)
+west build --sysbuild -b nucleo_h563zi apps/<app> -d build/<app> --pristine
+west flash -d build/<app>   # First-time ST-Link install (MCUboot + signed app)
+# OTA image output: build/<app>/<app>/zephyr/zephyr.signed.bin
 ```
 
 For `apps/main_node`, optional Kconfig overlays are available for vehicle release (`CONFIG_ASSERT=n`, WRN/ERR logging, `CONFIG_RESET_ON_FATAL_ERROR=y`) and runtime stack/CPU profiling (`CONFIG_THREAD_ANALYZER=y`, 10 s console reports):

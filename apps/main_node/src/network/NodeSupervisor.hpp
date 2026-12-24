@@ -95,6 +95,7 @@ private:
     static void send_state_enforcement(deos_node_id_t node_id, deos_state_t target_state);
 
     mutable struct k_mutex lock_;
+    const IVehicleModeProvider *mode_provider_ = nullptr;
     EcuSession sessions_[kCriticalNodeCount];
     AutonomyLinkMonitor autonomy_monitor_;
 };

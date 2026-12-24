@@ -1,10 +1,7 @@
 cmake_minimum_required(VERSION 3.20.0)
 
-set(DTC_OVERLAY_FILE
-    "${CMAKE_CURRENT_LIST_DIR}/app.overlay"
-    "${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay"
-)
-
+# Zephyr auto-loads boards/<board>.overlay; always layer app.overlay on top (works in sysbuild).
+set(EXTRA_DTC_OVERLAY_FILE "${CMAKE_CURRENT_LIST_DIR}/app.overlay")
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(deos_steering)
 
@@ -30,6 +27,7 @@ target_sources(app PRIVATE
     ../../lib/deos_core/src/deos_cal.c
     ../../lib/deos_core/src/deos_storage.c
     ../../lib/deos_core/src/deos_state.c
+    ../../lib/deos_core/src/deos_ota.c
     ../../lib/deos_protocol/src/deos_codec.c
     ../../lib/deos_protocol/src/deos_frame.c
     ../../lib/deos_protocol/src/deos_registry.c

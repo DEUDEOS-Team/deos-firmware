@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <deos/deos_codec.h>
 #include <deos/deos_dtc.h>
+#include <deos/deos_ota.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
 #include <vehicle/topology.h>
@@ -512,8 +513,18 @@ int SteeringApp::init() {
                                         (1U << DEOS_SERVICE_CALIBRATION) |
                                         (1U << DEOS_SERVICE_PARAMETERS) |
                                         (1U << DEOS_SERVICE_MOTION) |
-                                        (1U << DEOS_SERVICE_STEERING);
+                                        (1U << DEOS_SERVICE_STEERING) |
+                                        (1U << DEOS_SERVICE_OTA);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 2, 0, 0, 0x53544552U /* 'STER' */, supported_services);
+
+    /* OTA safety guard: ensure steering motor output is cut before BEGIN or REBOOT */
+    deos_ota_set_guard_cb([](bool /*is_reboot*/, void *ctx) -> int {
+        auto *self = static_cast<SteeringApp *>(ctx);
+        if (self) {
+            self->controller_.stop();
+        }
+        return 0;
+    }, this);
 
     /* Configure SET_STATE / SAFE sources & fault-event topology from vehicle SSOT */
     deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING);
@@ -709,6 +720,7 @@ void SteeringApp::run() {
         }
 
         deos_cal_tick();
+        deos_ota_tick();
         status_indicator_.update(deos_state_get(), s.hall_active, k_uptime_get_32());
         watchdog_.feed();
     }

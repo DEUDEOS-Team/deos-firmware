@@ -18,6 +18,7 @@
 #include <deos/deos_cal.h>
 #include <deos/deos_codec.h>
 #include <deos/deos_dtc.h>
+#include <deos/deos_ota.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <vehicle/safety_config.h>
@@ -551,7 +552,8 @@ int main(void)
                                   (1U << DEOS_SERVICE_TRACTION) |
                                   (1U << DEOS_SERVICE_CALIBRATION) |
                                   (1U << DEOS_SERVICE_DIAGNOSTIC) |
-                                  (1U << DEOS_SERVICE_MOTION);
+                                  (1U << DEOS_SERVICE_MOTION) |
+                                  (1U << DEOS_SERVICE_OTA);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 1, 0, 0x54524143 /* 'TRAC' */, supported_services);
 
     traction_calibration_init();
@@ -645,6 +647,7 @@ int main(void)
 
         /* Advance active calibration routine if any (O(1) no-op when idle) */
         deos_cal_tick();
+        deos_ota_tick();
 
         /* Update LEDs based on current system state (identical to main_node LedController) */
         deos_state_t cur_state = deos_state_get();

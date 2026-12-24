@@ -15,7 +15,7 @@
         <div class="brand-mark" aria-hidden="true">D</div>
         <div>
           <h1 class="brand-title">DEOS CAN-FD Diagnostics</h1>
-          <p class="brand-sub">Passive Bridge Monitor &middot; UART Framed Universal v1.2</p>
+          <p class="brand-sub">Active/Passive Bridge Monitor &middot; Universal Frame v2.0 (0x20)</p>
         </div>
       </div>
 
@@ -115,6 +115,9 @@
       </button>
       <button type="button" class="tab" role="tab" aria-selected="false" data-view="subscriptions">
         Subscriptions <span class="tab-badge" id="badge-subs">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-view="ota">
+        Firmware OTA
       </button>
     </nav>
 
@@ -374,14 +377,14 @@
             <span class="field-label">Node</span>
             <select id="fault-node-select" aria-label="Target node for fault query">
               <option value="254">0xFE - All Nodes (Sweep)</option>
-              <option value="3">0x03 - MAIN_STM32</option>
+              <option value="1">0x01 - MAIN_STM32</option>
               <option value="16">0x10 - TRACTION</option>
               <option value="17">0x11 - STEERING</option>
               <option value="18">0x12 - BRAKE</option>
               <option value="19">0x13 - IMU</option>
               <option value="32">0x20 - BMS_MAIN</option>
               <option value="33">0x21 - BMS_AUX</option>
-              <option value="48">0x30 - BMS_GATEWAY</option>
+              <option value="34">0x22 - BMS_GATEWAY</option>
             </select>
           </label>
           <button type="button" class="btn btn-primary" id="btn-fault-refresh" disabled>Refresh Faults</button>
@@ -415,21 +418,21 @@
         <div class="subs-split">
           <article class="tele-card sub-card">
             <header class="tele-head">
-              <h3>Open Subscription (0x0A)</h3>
+              <h3>Open Subscription (0x06)</h3>
               <span class="badge badge-muted" id="sub-tx-badge">DISCONNECTED</span>
             </header>
             <div class="sub-form">
               <label class="sub-field">
                 <span class="field-label">Target Node</span>
                 <select id="sub-node">
-                  <option value="3">0x03 - MAIN_STM32</option>
+                  <option value="1">0x01 - MAIN_STM32</option>
                   <option value="16">0x10 - TRACTION</option>
                   <option value="17">0x11 - STEERING</option>
                   <option value="18">0x12 - BRAKE</option>
                   <option value="19" selected>0x13 - IMU</option>
                   <option value="32">0x20 - BMS_MAIN</option>
                   <option value="33">0x21 - BMS_AUX</option>
-                  <option value="48">0x30 - BMS_GATEWAY</option>
+                  <option value="34">0x22 - BMS_GATEWAY</option>
                 </select>
               </label>
 
@@ -438,12 +441,12 @@
                   <span class="field-label">Target Service</span>
                   <select id="sub-service">
                     <option value="0">0x00 - SYSTEM</option>
-                    <option value="1">0x01 - TRACTION</option>
-                    <option value="2">0x02 - STEERING</option>
-                    <option value="3">0x03 - BRAKE</option>
-                    <option value="4">0x04 - BMS</option>
-                    <option value="7" selected>0x07 - SENSORS</option>
-                    <option value="8">0x08 - LIGHTING</option>
+                    <option value="5">0x05 - TRACTION</option>
+                    <option value="6">0x06 - STEERING</option>
+                    <option value="7">0x07 - BRAKE</option>
+                    <option value="8">0x08 - BMS</option>
+                    <option value="9" selected>0x09 - IMU</option>
+                    <option value="10">0x0A - LIGHTING</option>
                   </select>
                 </label>
 
@@ -473,7 +476,7 @@
                 <button type="button" class="btn btn-ghost sub-preset" data-ms="65535">0xFFFF On-Change</button>
               </div>
 
-              <button type="button" class="btn btn-primary" id="btn-sub-send" disabled>Send Subscribe (0x0A)</button>
+              <button type="button" class="btn btn-primary" id="btn-sub-send" disabled>Send Subscribe (0x06)</button>
               <p class="muted-text sub-status" id="sub-status">Connect Serial to send SUBSCRIBE / UNSUBSCRIBE requests as DIAG_TOOL (0xF0).</p>
             </div>
           </article>
@@ -497,6 +500,109 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: FIRMWARE OTA BOOTLOADER -->
+      <section class="view" id="view-ota" role="tabpanel" hidden>
+        <div class="ota-grid">
+          <article class="tele-card ota-card">
+            <header class="tele-head">
+              <h3>DEOS OTA Bootloader (Service 0x0B)</h3>
+              <span class="badge badge-muted" id="ota-mode-badge">DISCONNECTED</span>
+            </header>
+
+            <div class="sub-form">
+              <div class="sub-row">
+                <label class="sub-field">
+                  <span class="field-label">Target ECU (Physical MCU)</span>
+                  <select id="ota-target">
+                    <option value="1">0x01 - MAIN_STM32</option>
+                    <option value="16">0x10 - TRACTION</option>
+                    <option value="17" selected>0x11 - STEERING</option>
+                    <option value="18">0x12 - BRAKE</option>
+                    <option value="34">0x22 - BMS_GATEWAY</option>
+                  </select>
+                </label>
+
+                <label class="sub-field">
+                  <span class="field-label">Source Role</span>
+                  <select id="ota-source">
+                    <option value="240" selected>0xF0 - DIAG_TOOL</option>
+                    <option value="2">0x02 - GROUND_CONTROL</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="sub-row">
+                <label class="sub-field">
+                  <span class="field-label">Hardware Type</span>
+                  <select id="ota-hw-type">
+                    <option value="1" selected>0x01 - STM32H5</option>
+                    <option value="2">0x02 - STM32F4</option>
+                  </select>
+                </label>
+
+                <label class="sub-field ota-check-wrap">
+                  <input type="checkbox" id="ota-permanent">
+                  <span>Permanent boot (skip rollback test)</span>
+                </label>
+              </div>
+
+              <label class="sub-field">
+                <span class="field-label">Firmware File (.signed.bin / .bin / .hex / .elf)</span>
+                <input type="file" id="ota-file" accept=".bin,.hex,.elf">
+              </label>
+
+              <div class="ota-meta" id="ota-file-meta">No firmware loaded. Supports .bin, Intel .hex, and ELF32 LE.</div>
+              <div class="ota-meta mono" id="ota-sha256">SHA-256: --</div>
+
+              <div class="preset-row">
+                <button type="button" class="btn btn-secondary ota-btn" id="btn-ota-mode-svc" disabled>Enter SERVICE Mode</button>
+                <button type="button" class="btn btn-ghost ota-btn" id="btn-ota-mode-man" disabled>Exit to MANUAL</button>
+                <button type="button" class="btn btn-ghost ota-btn" id="btn-ota-status" disabled>Query Status</button>
+              </div>
+
+              <div class="ota-divider"></div>
+              <span class="field-label">Step-by-Step Control (No Session Timeout)</span>
+              <div class="preset-row">
+                <button type="button" class="btn btn-primary ota-btn" id="btn-ota-auto" disabled>Auto Flash (Begin&rarr;Finish)</button>
+                <button type="button" class="btn btn-secondary ota-btn" id="btn-ota-begin" disabled>1. Begin</button>
+                <button type="button" class="btn btn-secondary ota-btn" id="btn-ota-stream" disabled>2. Stream</button>
+                <button type="button" class="btn btn-ghost ota-btn" id="btn-ota-pause" disabled>Pause</button>
+                <button type="button" class="btn btn-secondary ota-btn" id="btn-ota-finish" disabled>3. Finish</button>
+                <button type="button" class="btn btn-secondary ota-btn" id="btn-ota-reboot" disabled>4. Reboot</button>
+                <button type="button" class="btn btn-primary ota-btn" id="btn-ota-confirm" disabled>5. Confirm</button>
+                <button type="button" class="btn btn-ghost ota-btn" id="btn-ota-abort" disabled>Abort</button>
+              </div>
+
+              <div class="ota-progress-wrap">
+                <div class="ota-progress-track">
+                  <div class="ota-progress-bar" id="ota-progress-bar" style="width: 0%"></div>
+                </div>
+                <div class="ota-progress-stats">
+                  <span id="ota-progress-text">0 / 0 B (0.0%)</span>
+                  <span id="ota-speed-text">0.0 KB/s</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="tele-card ota-card">
+            <header class="tele-head">
+              <h3>Target Status &amp; Transfer Log</h3>
+              <span class="badge badge-muted" id="ota-state-badge">IDLE</span>
+            </header>
+            <div class="ota-status-grid">
+              <div><span class="field-label">Active Version</span><strong class="mono" id="ota-st-ver">--</strong></div>
+              <div><span class="field-label">Confirmed</span><strong class="mono" id="ota-st-conf">--</strong></div>
+              <div><span class="field-label">Upgrade Pending</span><strong class="mono" id="ota-st-pend">--</strong></div>
+              <div><span class="field-label">Bytes in slot1</span><strong class="mono" id="ota-st-bytes">--</strong></div>
+              <div><span class="field-label">Last Error</span><strong class="mono" id="ota-st-err">--</strong></div>
+              <div><span class="field-label">Session Owner</span><strong class="mono" id="ota-st-owner">--</strong></div>
+            </div>
+            <pre class="ota-log mono" id="ota-log">Ready. Connect User USB Serial or start Demo Bus to test OTA.</pre>
+          </article>
         </div>
       </section>
     </main>
