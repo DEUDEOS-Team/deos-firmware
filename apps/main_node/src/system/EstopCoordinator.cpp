@@ -145,7 +145,7 @@ void EstopCoordinator::reassert_remote_safe_on_can(deos_state_t old_state,
     const uint8_t state_byte = static_cast<uint8_t>(DEOS_STATE_SAFE);
     const int ret = deos_send(DEOS_NODE_CAN_BROADCAST, DEOS_PRIO_EMERGENCY,
                               DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM,
-                              DEOS_CMD_SYSTEM_SET_STATE, &state_byte, sizeof(state_byte));
+                              DEOS_CMD_SYSTEM_STATE, &state_byte, sizeof(state_byte));
     if (ret != 0) {
         LOG_ERR("Failed to re-assert remote E-STOP SAFE on CAN_BROADCAST: %d", ret);
         deos_fault_raise(DEOS_FAULT_ROUTER_EMERGENCY_TX_FAILED, DEOS_FAULT_SEVERITY_ERROR);

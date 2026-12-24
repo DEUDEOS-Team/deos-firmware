@@ -47,7 +47,7 @@ ImuSensor::ImuSensor(IImuDriver &driver) : driver_(driver) {
     k_mutex_init(&cal_lock_);
 }
 
-int ImuSensor::read_compensated_sample(struct deos_sensor_imu_payload &out) {
+int ImuSensor::read_compensated_sample(struct deos_imu_all_payload &out) {
     const int rc = driver_.read_sample(out);
     if (rc != 0) {
         const uint16_t fault_id = driver_.last_fault_id();
@@ -90,21 +90,87 @@ int ImuSensor::read_compensated_sample(struct deos_sensor_imu_payload &out) {
     return 0;
 }
 
-int ImuSensor::imu_data_request_cb(const deos_message_t *request, void *user_data) {
+deos_result_t ImuSensor::imu_all_data_cb(const deos_message_t *req, uint8_t *out_buf,
+                                         uint8_t *out_len, void *user_data) {
     auto *self = static_cast<ImuSensor *>(user_data);
-    if (!self || !request || request->destination != DEOS_NODE_IMU || request->payload_len != 0) {
-        return -EINVAL;
+    if (!self || !req || req->destination != DEOS_NODE_IMU || req->payload_len != 0U) {
+        return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    struct deos_sensor_imu_payload sample = {};
-    const int rc = self->read_compensated_sample(sample);
-    if (rc != 0) {
-        return rc;
+    struct deos_imu_all_payload sample = {};
+    if (self->read_compensated_sample(sample) != 0) {
+        return DEOS_RESULT_INTERNAL_ERROR;
     }
 
-    return deos_send_from_node(DEOS_NODE_IMU, request->source, DEOS_PRIO_STATUS,
-                               DEOS_CLASS_STATUS, DEOS_SERVICE_SENSORS,
-                               DEOS_CMD_SENSOR_IMU_DATA, &sample, sizeof(sample));
+    memcpy(out_buf, &sample, sizeof(sample));
+    *out_len = static_cast<uint8_t>(sizeof(sample));
+    return DEOS_RESULT_SUCCESS;
+}
+
+deos_result_t ImuSensor::imu_accel_cb(const deos_message_t *req, uint8_t *out_buf,
+                                      uint8_t *out_len, void *user_data) {
+    auto *self = static_cast<ImuSensor *>(user_data);
+    if (!self || !req || req->destination != DEOS_NODE_IMU || req->payload_len != 0U) {
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
+    struct deos_imu_all_payload sample = {};
+    if (self->read_compensated_sample(sample) != 0) {
+        return DEOS_RESULT_INTERNAL_ERROR;
+    }
+
+    struct deos_imu_vec3_payload accel = {
+        .x = sample.accel_x,
+        .y = sample.accel_y,
+        .z = sample.accel_z,
+    };
+    memcpy(out_buf, &accel, sizeof(accel));
+    *out_len = static_cast<uint8_t>(sizeof(accel));
+    return DEOS_RESULT_SUCCESS;
+}
+
+deos_result_t ImuSensor::imu_gyro_cb(const deos_message_t *req, uint8_t *out_buf,
+                                     uint8_t *out_len, void *user_data) {
+    auto *self = static_cast<ImuSensor *>(user_data);
+    if (!self || !req || req->destination != DEOS_NODE_IMU || req->payload_len != 0U) {
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
+    struct deos_imu_all_payload sample = {};
+    if (self->read_compensated_sample(sample) != 0) {
+        return DEOS_RESULT_INTERNAL_ERROR;
+    }
+
+    struct deos_imu_vec3_payload gyro = {
+        .x = sample.gyro_x,
+        .y = sample.gyro_y,
+        .z = sample.gyro_z,
+    };
+    memcpy(out_buf, &gyro, sizeof(gyro));
+    *out_len = static_cast<uint8_t>(sizeof(gyro));
+    return DEOS_RESULT_SUCCESS;
+}
+
+deos_result_t ImuSensor::imu_mag_cb(const deos_message_t *req, uint8_t *out_buf,
+                                    uint8_t *out_len, void *user_data) {
+    auto *self = static_cast<ImuSensor *>(user_data);
+    if (!self || !req || req->destination != DEOS_NODE_IMU || req->payload_len != 0U) {
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
+    struct deos_imu_all_payload sample = {};
+    if (self->read_compensated_sample(sample) != 0) {
+        return DEOS_RESULT_INTERNAL_ERROR;
+    }
+
+    struct deos_imu_vec3_payload mag = {
+        .x = sample.mag_x,
+        .y = sample.mag_y,
+        .z = sample.mag_z,
+    };
+    memcpy(out_buf, &mag, sizeof(mag));
+    *out_len = static_cast<uint8_t>(sizeof(mag));
+    return DEOS_RESULT_SUCCESS;
 }
 
 int ImuSensor::cal_start_cb(const struct deos_calibration_start_payload *req,
@@ -134,7 +200,7 @@ int ImuSensor::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
                            uint16_t *out_fault_id, void *ctx) {
     auto *self = static_cast<ImuSensor *>(ctx);
 
-    struct deos_sensor_imu_payload raw = {};
+    struct deos_imu_all_payload raw = {};
     const int rc = self->driver_.read_sample(raw);
     if (rc != 0) {
         LOG_ERR("IMU_STATIC_BIAS aborted: sensor read failed (%d)", rc);
@@ -237,15 +303,34 @@ void ImuSensor::init() {
     }
 
     const uint32_t imu_services = (1U << DEOS_SERVICE_SYSTEM) |
-                                  (1U << DEOS_SERVICE_SENSORS) |
-                                  (1U << DEOS_SERVICE_CALIBRATION);
+                                  (1U << DEOS_SERVICE_DIAGNOSTIC) |
+                                  (1U << DEOS_SERVICE_CALIBRATION) |
+                                  (1U << DEOS_SERVICE_IMU);
     deos_set_node_info_for_node(DEOS_NODE_IMU, DEOS_HW_TYPE_STM32H5, 1, 0, 0, 0, imu_services);
 
-    const int handler_result = deos_register_handler_for_node(
-        DEOS_NODE_IMU, DEOS_CLASS_REQUEST, DEOS_SERVICE_SENSORS,
-        DEOS_CMD_SENSOR_IMU_DATA, ImuSensor::imu_data_request_cb, this);
-    if (handler_result != 0) {
-        LOG_ERR("Failed to register IMU data handler: %d", handler_result);
+    int rc = deos_register_telemetry_handler_for_node(
+        DEOS_NODE_IMU, DEOS_SERVICE_IMU, DEOS_CMD_IMU_ALL_DATA,
+        ImuSensor::imu_all_data_cb, this);
+    if (rc != 0) {
+        LOG_ERR("Failed to register IMU ALL_DATA handler: %d", rc);
+    }
+    rc = deos_register_telemetry_handler_for_node(
+        DEOS_NODE_IMU, DEOS_SERVICE_IMU, DEOS_CMD_IMU_ACCEL,
+        ImuSensor::imu_accel_cb, this);
+    if (rc != 0) {
+        LOG_ERR("Failed to register IMU ACCEL handler: %d", rc);
+    }
+    rc = deos_register_telemetry_handler_for_node(
+        DEOS_NODE_IMU, DEOS_SERVICE_IMU, DEOS_CMD_IMU_GYRO,
+        ImuSensor::imu_gyro_cb, this);
+    if (rc != 0) {
+        LOG_ERR("Failed to register IMU GYRO handler: %d", rc);
+    }
+    rc = deos_register_telemetry_handler_for_node(
+        DEOS_NODE_IMU, DEOS_SERVICE_IMU, DEOS_CMD_IMU_MAG,
+        ImuSensor::imu_mag_cb, this);
+    if (rc != 0) {
+        LOG_ERR("Failed to register IMU MAG handler: %d", rc);
     }
 
     deos_cal_set_state_provider_for_node(DEOS_NODE_IMU, imu_state_provider, nullptr);

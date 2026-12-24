@@ -20,7 +20,7 @@ extern "C" {
  *
  * - DEOS_VEHICLE_FAULT_EVENT_TARGETS:
  *   Observer nodes that receive automatic, edge-triggered unicast
- *   DEOS_CMD_DIAG_FAULT_EVENT (0x05, DEOS_CLASS_EVENT, 10 B payload, no
+ *   DEOS_CMD_DIAG_FAULT_EVENT (0x04, DEOS_CLASS_EVENT, 10 B payload, no
  *   END_OF_LIST) notifications whenever any node newly activates or escalates
  *   an ERROR or CRITICAL fault.
  */

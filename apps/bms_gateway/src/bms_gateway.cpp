@@ -3,6 +3,7 @@
 #include "config.h"
 #include "daly_parser.h"
 #include <deos/deos.h>
+#include <deos/deos_codec.h>
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <errno.h>
@@ -13,20 +14,16 @@ LOG_MODULE_REGISTER(bms_gateway, LOG_LEVEL_INF);
 
 namespace {
 
-constexpr size_t kDalyRxStackSize    = 2048U;
-constexpr size_t kDalyPollStackSize  = 2048U;
-constexpr size_t kListSenderStackSize = 2048U;
-constexpr int    kDalyRxPrio         = 5;
-constexpr int    kDalyPollPrio       = 6;
-constexpr int    kListSenderPrio     = 7;
+constexpr size_t kDalyRxStackSize   = 2048U;
+constexpr size_t kDalyPollStackSize = 2048U;
+constexpr int    kDalyRxPrio        = 5;
+constexpr int    kDalyPollPrio      = 6;
 
 K_KERNEL_STACK_DEFINE(daly_rx_stack, kDalyRxStackSize);
 K_KERNEL_STACK_DEFINE(daly_poll_stack, kDalyPollStackSize);
-K_KERNEL_STACK_DEFINE(list_sender_stack, kListSenderStackSize);
 
 struct k_thread daly_rx_thread_data;
 struct k_thread daly_poll_thread_data;
-struct k_thread list_sender_thread_data;
 
 uint32_t build_daly_req_id(uint8_t data_id, uint8_t board_num) {
     return 0x18000000U |
@@ -46,7 +43,6 @@ BmsGateway::BmsGateway()
       },
       can_daly_(DEVICE_DT_GET(DALY_CAN_NODE)) {
     k_msgq_init(&daly_rx_q_, daly_rx_q_buf_, sizeof(struct can_frame), 32U);
-    k_msgq_init(&list_job_q_, list_job_q_buf_, sizeof(ListRequest), 8U);
 }
 
 BmsDevice *BmsGateway::findBmsByNodeId(deos_node_id_t node_id) {
@@ -69,17 +65,17 @@ BmsDevice *BmsGateway::findBmsByBoardId(uint8_t board_id) {
 
 int BmsGateway::registerHandlersForNode(deos_node_id_t node_id) {
     static constexpr uint8_t kCommands[] = {
-        DEOS_CMD_BMS_GET_STATUS,
-        DEOS_CMD_BMS_GET_CELL_VOLTAGES,
-        DEOS_CMD_BMS_GET_TEMPERATURES,
-        DEOS_CMD_BMS_GET_BALANCING,
+        DEOS_CMD_BMS_STATUS,
+        DEOS_CMD_BMS_CELL_VOLTAGES,
+        DEOS_CMD_BMS_TEMPERATURES,
+        DEOS_CMD_BMS_BALANCING,
     };
 
     for (uint8_t cmd : kCommands) {
-        const int rc = deos_register_handler_for_node(
-            node_id, DEOS_CLASS_REQUEST, DEOS_SERVICE_BMS, cmd, deosMsgHandler, this);
+        const int rc = deos_register_telemetry_handler_for_node(
+            node_id, DEOS_SERVICE_BMS, cmd, telemetryProviderCb, this);
         if (rc != 0) {
-            LOG_ERR("Failed to register BMS handler (node=0x%02X cmd=0x%02X): %d",
+            LOG_ERR("Failed to register BMS telemetry provider (node=0x%02X cmd=0x%02X): %d",
                     static_cast<unsigned>(node_id), cmd, rc);
             return rc;
         }
@@ -108,7 +104,7 @@ int BmsGateway::init(const struct device *deos_can_dev) {
         return rc;
     }
 
-    /* Guard hosted BMS nodes against broadcast SET_STATE -> STANDBY/READY/ACTIVE while offline/faulted */
+    /* Guard hosted BMS nodes against broadcast STATE -> STANDBY/READY/ACTIVE while offline/faulted */
     for (auto &dev : devices_) {
         rc = deos_state_set_callbacks_for_node(dev.getNodeId(), bmsStateValidateCb, nullptr, &dev);
         if (rc != 0) {
@@ -168,12 +164,6 @@ int BmsGateway::start() {
                     dalyPollThreadEntry, this, nullptr, nullptr,
                     kDalyPollPrio, 0, K_NO_WAIT);
     k_thread_name_set(&daly_poll_thread_data, "daly_poll");
-
-    k_thread_create(&list_sender_thread_data, list_sender_stack,
-                    K_KERNEL_STACK_SIZEOF(list_sender_stack),
-                    listSenderThreadEntry, this, nullptr, nullptr,
-                    kListSenderPrio, 0, K_NO_WAIT);
-    k_thread_name_set(&list_sender_thread_data, "bms_list_tx");
 
     LOG_INF("BMS Gateway workers started (Daly=%s, DEOS=%s)",
             can_daly_->name, can_deos_ ? can_deos_->name : "none");
@@ -246,18 +236,7 @@ void BmsGateway::sendDalyRequest(uint8_t data_id, uint8_t board_num, k_timeout_t
     }
 }
 
-void BmsGateway::queueList(BmsDevice *device, deos_node_id_t target, ListJob job) {
-    if (!device || target == DEOS_NODE_INVALID) {
-        return;
-    }
-    const ListRequest req = {device, target, job};
-    if (k_msgq_put(&list_job_q_, &req, K_NO_WAIT) != 0) {
-        LOG_WRN("BMS list TX queue full, dropping job=%u for dst=0x%02X",
-                static_cast<unsigned>(job), static_cast<unsigned>(target));
-    }
-}
-
-void BmsGateway::sendBmsStatus(BmsDevice *device, deos_node_id_t target_node) {
+deos_result_t BmsGateway::fillStatusPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len) {
     const DeosBmsStatus snap = device->getStatusSnapshot();
 
     struct deos_bms_status_payload wire = {};
@@ -274,85 +253,64 @@ void BmsGateway::sendBmsStatus(BmsDevice *device, deos_node_id_t target_node) {
     wire.cell_count = snap.pack_info.cell_count;
     wire.temperature_sensor_count = snap.pack_info.temperature_sensor_count;
 
-    (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                              DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                              DEOS_CMD_BMS_STATUS, &wire, sizeof(wire));
+    memcpy(out_buf, &wire, sizeof(wire));
+    *out_len = static_cast<uint8_t>(sizeof(wire));
+    return DEOS_RESULT_SUCCESS;
 }
 
-void BmsGateway::sendCellVoltages(BmsDevice *device, deos_node_id_t target_node) {
+deos_result_t BmsGateway::fillCellVoltagesPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len) {
     const DeosBmsStatus snap = device->getStatusSnapshot();
-    const uint8_t count = (snap.pack_info.cell_count <= BMS_MAX_CELLS)
-                              ? snap.pack_info.cell_count
-                              : BMS_MAX_CELLS;
-
-    for (uint8_t i = 0U; i < count; i++) {
-        struct deos_bms_cell_voltage_payload pl = {};
-        pl.cell_index = static_cast<uint8_t>(i + 1U); /* 1-based index per ICD */
-        deos_put_u16_le(reinterpret_cast<uint8_t *>(&pl.cell_voltage), snap.cell_voltages_mV[i]);
-
-        (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                                  DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                                  DEOS_CMD_BMS_CELL_VOLTAGE, &pl, sizeof(pl));
-        k_msleep(BMS_LIST_ITEM_PERIOD_MS);
+    uint8_t count = (snap.pack_info.cell_count <= BMS_MAX_CELLS)
+                        ? snap.pack_info.cell_count
+                        : BMS_MAX_CELLS;
+    if (count > DEOS_BMS_MAX_BATCH_ITEMS) {
+        count = DEOS_BMS_MAX_BATCH_ITEMS;
     }
 
-    struct deos_bms_cell_voltage_payload end_pl = {};
-    end_pl.cell_index = 0x00U;
-    (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                              DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                              DEOS_CMD_BMS_CELL_VOLTAGE, &end_pl, sizeof(end_pl));
+    /* v2.0 Batched Cell Voltages: [start_index: u8 (1-based), count: u8, u16 LE voltages_mv[]] */
+    out_buf[0] = (count > 0U) ? 1U : 0U;
+    out_buf[1] = count;
+    for (uint8_t i = 0U; i < count; i++) {
+        deos_put_u16_le(&out_buf[2U + (i * 2U)], snap.cell_voltages_mV[i]);
+    }
+    *out_len = static_cast<uint8_t>(2U + (count * 2U));
+    return DEOS_RESULT_SUCCESS;
 }
 
-void BmsGateway::sendTemperatures(BmsDevice *device, deos_node_id_t target_node) {
+deos_result_t BmsGateway::fillTemperaturesPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len) {
     const DeosBmsStatus snap = device->getStatusSnapshot();
-    const uint8_t count = (snap.pack_info.temperature_sensor_count <= BMS_MAX_TEMP_SENSORS)
-                              ? snap.pack_info.temperature_sensor_count
-                              : BMS_MAX_TEMP_SENSORS;
+    const uint8_t max_sensors = (snap.pack_info.temperature_sensor_count <= BMS_MAX_TEMP_SENSORS)
+                                    ? snap.pack_info.temperature_sensor_count
+                                    : BMS_MAX_TEMP_SENSORS;
 
-    for (uint8_t i = 0U; i < count; i++) {
+    /* v2.0 Batched Temperatures: [start_index: u8 (1-based), count: u8, i16 LE temps_dC[]] */
+    uint8_t count = 0U;
+    for (uint8_t i = 0U; i < max_sensors && count < DEOS_BMS_MAX_BATCH_ITEMS; i++) {
         if (!snap.temp_valid[i]) {
             continue;
         }
-        struct deos_bms_temperature_payload pl = {};
-        pl.sensor_index = static_cast<uint8_t>(i + 1U); /* 1-based index per ICD */
-        deos_put_i16_le(reinterpret_cast<uint8_t *>(&pl.temperature), snap.temperatures_dC[i]);
-
-        (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                                  DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                                  DEOS_CMD_BMS_TEMPERATURE, &pl, sizeof(pl));
-        k_msleep(BMS_LIST_ITEM_PERIOD_MS);
+        deos_put_i16_le(&out_buf[2U + (count * 2U)], snap.temperatures_dC[i]);
+        count++;
     }
-
-    struct deos_bms_temperature_payload end_pl = {};
-    end_pl.sensor_index = 0x00U;
-    (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                              DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                              DEOS_CMD_BMS_TEMPERATURE, &end_pl, sizeof(end_pl));
+    out_buf[0] = (count > 0U) ? 1U : 0U;
+    out_buf[1] = count;
+    *out_len = static_cast<uint8_t>(2U + (count * 2U));
+    return DEOS_RESULT_SUCCESS;
 }
 
-void BmsGateway::sendBalancing(BmsDevice *device, deos_node_id_t target_node) {
+deos_result_t BmsGateway::fillBalancingPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len) {
     const DeosBmsStatus snap = device->getStatusSnapshot();
     const uint8_t count = (snap.pack_info.cell_count <= BMS_MAX_CELLS)
                               ? snap.pack_info.cell_count
                               : BMS_MAX_CELLS;
 
-    for (uint8_t i = 0U; i < count; i++) {
-        struct deos_bms_balancing_payload pl = {};
-        pl.cell_index = static_cast<uint8_t>(i + 1U); /* 1-based index per ICD */
-        pl.balancing_state = ((snap.balancing_mask & (1UL << i)) != 0UL) ? 1U : 0U;
-
-        (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                                  DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                                  DEOS_CMD_BMS_BALANCING, &pl, sizeof(pl));
-        k_msleep(BMS_LIST_ITEM_PERIOD_MS);
-    }
-
-    struct deos_bms_balancing_payload end_pl = {};
-    end_pl.cell_index = 0x00U;
-    end_pl.balancing_state = 0x00U;
-    (void)deos_send_from_node(device->getNodeId(), target_node, DEOS_PRIO_STATUS,
-                              DEOS_CLASS_RESPONSE, DEOS_SERVICE_BMS,
-                              DEOS_CMD_BMS_BALANCING, &end_pl, sizeof(end_pl));
+    /* v2.0 Single-Frame Balancing Bitmask: 5 B [cell_count: u8, balancing_mask: u32 LE] */
+    static_assert(sizeof(struct deos_bms_balancing_payload) == 5U,
+                  "deos_bms_balancing_payload must be 5 bytes");
+    out_buf[0] = count;
+    deos_put_u32_le(&out_buf[1], snap.balancing_mask);
+    *out_len = static_cast<uint8_t>(sizeof(struct deos_bms_balancing_payload));
+    return DEOS_RESULT_SUCCESS;
 }
 
 int BmsGateway::bmsStateValidateCb(deos_state_t current_state,
@@ -367,75 +325,62 @@ int BmsGateway::bmsStateValidateCb(deos_state_t current_state,
     return dev->validateStateTransition(current_state, requested_state);
 }
 
-int BmsGateway::deosMsgHandler(const deos_message_t *msg, void *user_data) {
+deos_result_t BmsGateway::telemetryProviderCb(const deos_message_t *req,
+                                              uint8_t *out_buf,
+                                              uint8_t *out_len,
+                                              void *user_data) {
     auto *gw = static_cast<BmsGateway *>(user_data);
-    if (!gw || !msg) {
-        return -EINVAL;
+    if (!gw || !req) {
+        return DEOS_RESULT_INTERNAL_ERROR;
     }
 
-    BmsDevice *device = gw->findBmsByNodeId(msg->destination);
+    BmsDevice *device = gw->findBmsByNodeId(req->destination);
     if (!device) {
-        return 0;
+        return DEOS_RESULT_UNSUPPORTED;
     }
 
-    if (msg->message_class != DEOS_CLASS_REQUEST || msg->service != DEOS_SERVICE_BMS) {
-        return 0;
-    }
-
-    if (msg->payload_len != 0U) {
+    if (req->payload_len != 0U) {
         LOG_WRN("BMS request cmd=0x%02X from 0x%02X has unexpected payload_len=%u",
-                msg->command, static_cast<unsigned>(msg->source), msg->payload_len);
-        (void)deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
-        return -EINVAL;
+                req->command, static_cast<unsigned>(req->source), req->payload_len);
+        return DEOS_RESULT_INVALID_PARAMETER;
     }
 
     const int64_t now_ms = k_uptime_get();
-    const bool cache_fresh = device->isCacheFresh(now_ms);
-
-    switch (msg->command) {
-    case DEOS_CMD_BMS_GET_STATUS:
-        if (cache_fresh) {
-            gw->sendBmsStatus(device, msg->source);
-        } else {
-            device->setPendingStatusRequester(msg->source);
+    if (!device->isOnline(now_ms)) {
+        /* Kick an immediate Daly refresh and honestly signal NOT_READY until Daly responds */
+        switch (req->command) {
+        case DEOS_CMD_BMS_STATUS:
             gw->sendDalyRequest(DALY_CMD_PACK_INFO, device->getBoardId(), K_NO_WAIT);
-        }
-        break;
-
-    case DEOS_CMD_BMS_GET_CELL_VOLTAGES:
-        if (cache_fresh) {
-            gw->queueList(device, msg->source, ListJob::CellVoltages);
-        } else {
-            device->setPendingCellsRequester(msg->source);
+            break;
+        case DEOS_CMD_BMS_CELL_VOLTAGES:
             gw->sendDalyRequest(DALY_CMD_CELL_VOLTAGES, device->getBoardId(), K_NO_WAIT);
-        }
-        break;
-
-    case DEOS_CMD_BMS_GET_TEMPERATURES:
-        if (cache_fresh) {
-            gw->queueList(device, msg->source, ListJob::Temperatures);
-        } else {
-            device->setPendingTempsRequester(msg->source);
+            break;
+        case DEOS_CMD_BMS_TEMPERATURES:
             gw->sendDalyRequest(DALY_CMD_CELL_TEMPERATURES, device->getBoardId(), K_NO_WAIT);
             gw->sendDalyRequest(DALY_CMD_MIN_MAX_TEMP, device->getBoardId(), K_NO_WAIT);
-        }
-        break;
-
-    case DEOS_CMD_BMS_GET_BALANCING:
-        if (cache_fresh) {
-            gw->queueList(device, msg->source, ListJob::Balancing);
-        } else {
-            device->setPendingBalancingRequester(msg->source);
+            break;
+        case DEOS_CMD_BMS_BALANCING:
             gw->sendDalyRequest(DALY_CMD_BALANCING_STATE, device->getBoardId(), K_NO_WAIT);
             gw->sendDalyRequest(DALY_CMD_BALANCING_CELLS, device->getBoardId(), K_NO_WAIT);
+            break;
+        default:
+            return DEOS_RESULT_UNSUPPORTED;
         }
-        break;
-
-    default:
-        break;
+        return DEOS_RESULT_NOT_READY;
     }
 
-    return 0;
+    switch (req->command) {
+    case DEOS_CMD_BMS_STATUS:
+        return gw->fillStatusPayload(device, out_buf, out_len);
+    case DEOS_CMD_BMS_CELL_VOLTAGES:
+        return gw->fillCellVoltagesPayload(device, out_buf, out_len);
+    case DEOS_CMD_BMS_TEMPERATURES:
+        return gw->fillTemperaturesPayload(device, out_buf, out_len);
+    case DEOS_CMD_BMS_BALANCING:
+        return gw->fillBalancingPayload(device, out_buf, out_len);
+    default:
+        return DEOS_RESULT_UNSUPPORTED;
+    }
 }
 
 void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
@@ -460,10 +405,7 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
     case DALY_CMD_PACK_INFO: {
         DalyPackInfo info{};
         if (DalyParser::parsePackInfo(frame.data, info)) {
-            const deos_node_id_t req = device->updatePackStatus(info);
-            if (req != DEOS_NODE_INVALID) {
-                sendBmsStatus(device, req);
-            }
+            (void)device->updatePackStatus(info);
         }
         break;
     }
@@ -471,10 +413,7 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
     case DALY_CMD_MIN_MAX_TEMP: {
         DalyMinMaxTemp info{};
         if (DalyParser::parseMinMaxTemp(frame.data, info)) {
-            const deos_node_id_t req = device->updateMinMaxTemp(info);
-            if (req != DEOS_NODE_INVALID) {
-                queueList(device, req, ListJob::Temperatures);
-            }
+            (void)device->updateMinMaxTemp(info);
         }
         break;
     }
@@ -482,10 +421,7 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
     case DALY_CMD_CELL_VOLTAGES: {
         DalyCellInfo info{};
         if (DalyParser::parseCellInfo(frame.data, info)) {
-            const deos_node_id_t req = device->updateCellStatus(info);
-            if (req != DEOS_NODE_INVALID) {
-                queueList(device, req, ListJob::CellVoltages);
-            }
+            (void)device->updateCellStatus(info);
         }
         break;
     }
@@ -493,10 +429,7 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
     case DALY_CMD_CELL_TEMPERATURES: {
         DalyCellTemps info{};
         if (DalyParser::parseCellTemps(frame.data, info)) {
-            const deos_node_id_t req = device->updateCellTemps(info);
-            if (req != DEOS_NODE_INVALID) {
-                queueList(device, req, ListJob::Temperatures);
-            }
+            (void)device->updateCellTemps(info);
         }
         break;
     }
@@ -518,10 +451,7 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
                 source_board, frame.data[0], frame.data[1], frame.data[2], frame.data[3],
                 frame.data[4], frame.data[5], frame.data[6], frame.data[7]);
         if (DalyParser::parseBalancingCells(frame.data, info)) {
-            const deos_node_id_t req = device->updateBalancingCells(info);
-            if (req != DEOS_NODE_INVALID) {
-                queueList(device, req, ListJob::Balancing);
-            }
+            (void)device->updateBalancingCells(info);
         }
         break;
     }
@@ -582,37 +512,11 @@ void BmsGateway::dalyPollThreadEntry(void *p1, void *p2, void *p3) {
     static_cast<BmsGateway *>(p1)->dalyPollingLoop();
 }
 
-void BmsGateway::listSenderThreadEntry(void *p1, void *p2, void *p3) {
-    ARG_UNUSED(p2);
-    ARG_UNUSED(p3);
-    static_cast<BmsGateway *>(p1)->listSenderLoop();
-}
-
 void BmsGateway::dalyRxLoop() {
     struct can_frame frame{};
     while (1) {
         if (k_msgq_get(&daly_rx_q_, &frame, K_FOREVER) == 0) {
             handleDalyFrame(frame);
-        }
-    }
-}
-
-void BmsGateway::listSenderLoop() {
-    ListRequest req{};
-    while (1) {
-        if (k_msgq_get(&list_job_q_, &req, K_FOREVER) != 0 || !req.device) {
-            continue;
-        }
-        switch (req.job) {
-        case ListJob::CellVoltages:
-            sendCellVoltages(req.device, req.target);
-            break;
-        case ListJob::Temperatures:
-            sendTemperatures(req.device, req.target);
-            break;
-        case ListJob::Balancing:
-            sendBalancing(req.device, req.target);
-            break;
         }
     }
 }

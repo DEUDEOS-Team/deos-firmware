@@ -18,14 +18,14 @@ export const BRIDGE_FLAG_IS_ACK = 0x02;
 export const BRIDGE_MAX_PAYLOAD_LEN = 100;
 export const DEOS_UNIVERSAL_HEADER_SIZE = 9;
 export const DEOS_MAX_PAYLOAD_LEN = 60;
-export const DEOS_PROTOCOL_VERSION = 0x12;
+export const DEOS_PROTOCOL_VERSION = 0x20;
 
 export const PRIORITIES = {
   0: { name: 'EMERGENCY', short: 'EMERG', level: 'critical' },
   1: { name: 'CRITICAL_CONTROL', short: 'CRIT', level: 'danger' },
   2: { name: 'CONTROL', short: 'CTRL', level: 'warn' },
   3: { name: 'STATUS', short: 'STAT', level: 'info' },
-  4: { name: 'CONFIG', short: 'CONF', level: 'accent' },
+  4: { name: 'SERVICE', short: 'SVC', level: 'accent' },
   5: { name: 'NETWORK', short: 'NET', level: 'muted' },
   6: { name: 'LOW', short: 'LOW', level: 'muted' },
   7: { name: 'BACKGROUND', short: 'BG', level: 'muted' },
@@ -33,123 +33,107 @@ export const PRIORITIES = {
 
 export const NODES = {
   0x00: 'INVALID',
-  0x01: 'TEXTUAL',
+  0x01: 'MAIN_STM32',
   0x02: 'GROUND_CONTROL',
-  0x03: 'MAIN_STM32',
-  0x04: 'ROS_BRIDGE',
+  0x03: 'ROS_BRIDGE',
   0x10: 'TRACTION',
   0x11: 'STEERING',
   0x12: 'BRAKE',
   0x13: 'IMU',
   0x20: 'BMS_MAIN',
   0x21: 'BMS_AUX',
-  0x30: 'BMS_GATEWAY',
+  0x22: 'BMS_GATEWAY',
   0xF0: 'DIAG_TOOL',
   0xFE: 'CAN_BROADCAST',
   0xFF: 'GLOBAL_BROADCAST',
 };
 
 export const CLASSES = {
-  0x0: 'SAFETY',
+  0x0: 'SETPOINT',
   0x1: 'COMMAND',
-  0x2: 'STATUS',
-  0x3: 'EVENT',
+  0x2: 'EVENT',
+  0x3: 'STATUS',
   0x4: 'REQUEST',
   0x5: 'RESPONSE',
-  0x6: 'CONFIG',
-  0x7: 'NETWORK',
 };
 
 export const SERVICES = {
   0x00: 'SYSTEM',
-  0x01: 'TRACTION',
-  0x02: 'STEERING',
-  0x03: 'BRAKE',
-  0x04: 'BMS',
-  0x05: 'CALIBRATION',
-  0x06: 'DIAGNOSTIC',
-  0x07: 'SENSORS',
-  0x08: 'LIGHTING',
-  0x09: 'MOTION',
+  0x01: 'DIAGNOSTIC',
+  0x02: 'CALIBRATION',
+  0x03: 'PARAMETERS',
+  0x04: 'MOTION',
+  0x05: 'TRACTION',
+  0x06: 'STEERING',
+  0x07: 'BRAKE',
+  0x08: 'BMS',
+  0x09: 'IMU',
+  0x0A: 'LIGHTING',
 };
 
 export const COMMANDS = {
   0x00: {
-    0x01: 'GET_STATE',
-    0x02: 'SET_STATE',
-    0x03: 'GET_MODE',
-    0x04: 'SET_MODE',
-    0x05: 'RESET_NODE',
-    0x06: 'GET_NODE_INFO',
-    0x07: 'HEARTBEAT',
-    0x08: 'PING',
-    0x09: 'PONG',
-    0x0A: 'SUBSCRIBE',
-    0x0B: 'UNSUBSCRIBE',
-    0x0C: 'GET_SUBSCRIPTIONS',
+    0x01: 'STATE',
+    0x02: 'MODE',
+    0x03: 'NODE_INFO',
+    0x04: 'HEARTBEAT',
+    0x05: 'PING',
+    0x06: 'SUBSCRIBE',
+    0x07: 'UNSUBSCRIBE',
   },
   0x01: {
-    0x02: 'GET_STATUS',
-    0x05: 'SET_TORQUE_LIMIT',
+    0x01: 'FAULTS',
+    0x02: 'CLEAR_FAULTS',
+    0x03: 'NET_STATS',
+    0x04: 'FAULT_EVENT',
   },
   0x02: {
-    0x02: 'GET_STATUS',
-    0x04: 'SET_MODE',
+    0x01: 'STATUS',
+    0x02: 'START',
+    0x03: 'ABORT',
+    0x04: 'SAVE_RESULT',
+    0x05: 'CLEAR_RESULT',
   },
   0x03: {
-    0x02: 'GET_STATUS',
-    0x04: 'SET_MODE',
-    0x05: 'SET_PARK',
-    0x06: 'SET_PREFILL',
+    0x01: 'READ',
+    0x02: 'WRITE',
+    0x03: 'SAVE',
+    0x04: 'RESTORE_DEFAULTS',
   },
   0x04: {
-    0x01: 'GET_STATUS',
-    0x02: 'STATUS',
-    0x03: 'GET_CELL_VOLTAGES',
-    0x04: 'CELL_VOLTAGE',
-    0x05: 'GET_TEMPERATURES',
-    0x06: 'TEMPERATURE',
-    0x07: 'GET_BALANCING',
-    0x08: 'BALANCING',
+    0x01: 'CMD_VEL',
+    0x02: 'LINEAR_VEL',
+    0x03: 'ANGULAR_VEL',
+    0x04: 'STEERING_ANGLE',
+    0x05: 'BRAKE',
   },
   0x05: {
-    0x01: 'CAL_START',
-    0x02: 'CAL_ABORT',
-    0x03: 'CAL_GET_STATUS',
-    0x04: 'CAL_SAVE_RESULT',
-    0x05: 'CAL_CLEAR_RESULT',
+    0x01: 'STATUS',
+    0x02: 'SET_TORQUE_LIMIT',
   },
   0x06: {
-    0x01: 'GET_HEALTH',
-    0x02: 'GET_FAULTS',
-    0x03: 'CLEAR_FAULTS',
-    0x04: 'GET_NET_STATS',
-    0x05: 'FAULT_EVENT',
+    0x01: 'STATUS',
   },
   0x07: {
-    0x01: 'IMU_DATA',
+    0x01: 'STATUS',
+    0x02: 'SET_PARK',
   },
   0x08: {
-    0x01: 'TURN_ON',
-    0x02: 'TURN_OFF',
-    0x03: 'GET_STATUS',
-    0x04: 'STATUS',
+    0x01: 'STATUS',
+    0x02: 'CELL_VOLTAGES',
+    0x03: 'TEMPERATURES',
+    0x04: 'BALANCING',
   },
   0x09: {
-    0x01: 'CMD_VEL',
-    0x02: 'SET_LINEAR_VEL',
-    0x03: 'SET_ANGULAR_VEL',
-    0x04: 'SET_STEERING_ANGLE',
-    0x05: 'SET_BRAKE',
+    0x01: 'ALL_DATA',
+    0x02: 'ACCEL',
+    0x03: 'GYRO',
+    0x04: 'MAG',
   },
-};
-
-export const PARAM_COMMANDS = {
-  0xE0: 'GET_PARAMETER',
-  0xE1: 'SET_PARAMETER',
-  0xE2: 'SAVE_PARAMETERS',
-  0xE3: 'RESTORE_DEFAULTS',
-  0xE4: 'GET_PARAMETER_INFO',
+  0x0A: {
+    0x01: 'STATUS',
+    0x02: 'SET_LIGHT',
+  },
 };
 
 export const STATES = {
@@ -164,11 +148,10 @@ export const STATES = {
 };
 
 export const MODES = {
-  0x00: 'NORMAL',
-  0x01: 'MANUAL',
-  0x02: 'AUTONOMOUS',
-  0x03: 'SERVICE',
-  0x04: 'TEST',
+  0x00: 'MANUAL',
+  0x01: 'AUTONOMOUS',
+  0x02: 'SERVICE',
+  0x03: 'TEST',
   0xFF: 'UNKNOWN',
 };
 
@@ -205,6 +188,7 @@ export const LIGHT_IDS = {
   0x02: 'BRAKE',
   0x03: 'TURN_LEFT',
   0x04: 'TURN_RIGHT',
+  0x05: 'HAZARD',
   0xFF: 'ALL',
 };
 
@@ -404,7 +388,6 @@ export function priorityInfo(id) {
 }
 
 export function commandName(serviceId, cmdId) {
-  if (PARAM_COMMANDS[cmdId]) return PARAM_COMMANDS[cmdId];
   return COMMANDS[serviceId]?.[cmdId] ?? `CMD_${hex(cmdId)}`;
 }
 
@@ -564,10 +547,15 @@ export function decodeUniversalFrame(bytes) {
 export function decodePayload(msg) {
   const { service, command, messageClass, payload, payloadLen } = msg;
   const dv = new DataView(payload.buffer, payload.byteOffset, payloadLen);
+  const isResp = messageClass === 0x5;
+  const isStatus = messageClass === 0x3;
+  const bodyOff = isResp ? 1 : 0;
+  const bodyLen = isResp ? Math.max(0, payloadLen - 1) : payloadLen;
+  const respOk = !isResp || (payloadLen >= 1 && dv.getUint8(0) === 0x00);
 
   // SYSTEM (0x00)
   if (service === 0x00) {
-    if (command === 0x07 && payloadLen >= 1) {
+    if (command === 0x04 && payloadLen >= 1) {
       const state = dv.getUint8(0);
       return {
         kind: 'heartbeat',
@@ -576,8 +564,8 @@ export function decodePayload(msg) {
         rawValues: { state },
       };
     }
-    if ((command === 0x01 || command === 0x02) && payloadLen >= 1) {
-      if (messageClass === 0x5 && payloadLen >= 2) {
+    if (command === 0x01 && payloadLen >= 1) {
+      if (isResp && payloadLen >= 2) {
         const res = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
         const st = stateName(dv.getUint8(1));
         return { kind: 'state_resp', summary: `${res} -> ${st}`, fields: { result: res, state: st } };
@@ -585,11 +573,16 @@ export function decodePayload(msg) {
       const st = stateName(dv.getUint8(0));
       return { kind: 'state', summary: `State: ${st}`, fields: { state: st }, rawValues: { state: dv.getUint8(0) } };
     }
-    if ((command === 0x03 || command === 0x04) && payloadLen >= 1) {
+    if (command === 0x02 && payloadLen >= 1) {
+      if (isResp && payloadLen >= 2) {
+        const res = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+        const md = modeName(dv.getUint8(1));
+        return { kind: 'mode', summary: `${res} -> ${md}`, fields: { result: res, mode: md } };
+      }
       const md = modeName(dv.getUint8(0));
       return { kind: 'mode', summary: `Mode: ${md}`, fields: { mode: md } };
     }
-    if (command === 0x06 && payloadLen >= 20) {
+    if (command === 0x03 && isResp && payloadLen >= 20) {
       const result = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
       const nid = nodeName(dv.getUint8(1));
       const hw = HW_TYPES[dv.getUint8(2)] ?? hex(dv.getUint8(2));
@@ -604,11 +597,19 @@ export function decodePayload(msg) {
         fields: { result, node: nid, hardware: hw, protocol: proto, firmware: `v${fw}`, git_hash: git, services_mask: svcMask, uptime: `${uptime} s` },
       };
     }
-    if (command === 0x08 || command === 0x09) {
-      return { kind: 'pingpong', summary: command === 0x08 ? 'Ping request' : 'Pong reply', fields: {} };
+    if (command === 0x05) {
+      if (isResp && payloadLen >= 5) {
+        const res = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+        const pingId = dv.getUint32(1, true);
+        return { kind: 'pingpong', summary: `PING Reply (${res}, id=${pingId})`, fields: { result: res, ping_id: `${pingId}` } };
+      }
+      if (payloadLen >= 4) {
+        const pingId = dv.getUint32(0, true);
+        return { kind: 'pingpong', summary: `PING Req (id=${pingId})`, fields: { ping_id: `${pingId}` } };
+      }
     }
-    if (command === 0x0A) {
-      if (messageClass === 0x5 && payloadLen >= 5) {
+    if (command === 0x06) {
+      if (isResp && payloadLen >= 5) {
         const resultCode = dv.getUint8(0);
         const result = RESULT_CODES[resultCode] ?? hex(resultCode);
         const targetService = dv.getUint8(1);
@@ -647,8 +648,8 @@ export function decodePayload(msg) {
         };
       }
     }
-    if (command === 0x0B) {
-      if (messageClass === 0x5 && payloadLen >= 1) {
+    if (command === 0x07) {
+      if (isResp && payloadLen >= 1) {
         const resultCode = dv.getUint8(0);
         const result = RESULT_CODES[resultCode] ?? hex(resultCode);
         return { kind: 'unsubscribe_resp', summary: `Unsubscribe: ${result}`, fields: { result } };
@@ -667,220 +668,8 @@ export function decodePayload(msg) {
     }
   }
 
-  // TRACTION (0x01)
-  if (service === 0x01) {
-    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 10) {
-      const speed = dv.getInt16(0, true) * 0.001;
-      const current = dv.getUint16(2, true) * 0.1;
-      const invTemp = dv.getInt16(4, true) * 0.1;
-      const motTemp = dv.getInt16(6, true) * 0.1;
-      const reserved = dv.getUint8(8);
-      const slip = dv.getUint8(9);
-      return {
-        kind: 'traction_status',
-        summary: `${speed >= 0 ? '+' : ''}${speed.toFixed(3)} m/s | ${current.toFixed(1)} A | Mot ${motTemp.toFixed(1)}°C`,
-        fields: {
-          current_speed: `${speed.toFixed(3)} m/s`,
-          motor_current: `${current.toFixed(1)} A`,
-          inverter_temp: `${invTemp.toFixed(1)} °C`,
-          motor_temp: `${motTemp.toFixed(1)} °C`,
-          reserved: hex(reserved),
-          wheel_slip_state: slip ? 'SLIP' : 'OK',
-        },
-        rawValues: { speed, current, invTemp, motTemp, reserved, slip },
-      };
-    }
-    if (command === 0x05 && payloadLen >= 2) {
-      const limit = dv.getUint16(0, true) * 0.01;
-      return { kind: 'traction_torque', summary: `Torque Limit: ${limit.toFixed(2)} %`, fields: { torque_limit: `${limit.toFixed(2)} %` } };
-    }
-  }
-
-  // STEERING (0x02)
-  if (service === 0x02) {
-    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 9) {
-      const angle = dv.getInt16(0, true) * 0.01;
-      const current = dv.getUint16(2, true) * 0.1;
-      const temp = dv.getInt16(4, true) * 0.1;
-      const yaw = dv.getInt16(6, true) * 0.01;
-      const tracking = dv.getUint8(8) !== 0;
-      return {
-        kind: 'steering_status',
-        summary: `${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° | ${current.toFixed(1)} A | Yaw ${yaw.toFixed(2)}°/s`,
-        fields: {
-          current_angle: `${angle.toFixed(2)} deg`,
-          motor_current: `${current.toFixed(1)} A`,
-          motor_temp: `${temp.toFixed(1)} °C`,
-          chassis_yaw_rate: `${yaw.toFixed(2)} deg/s`,
-          is_tracking_target: tracking ? 'YES' : 'NO',
-        },
-        rawValues: { angle, current, temp, yaw, tracking },
-      };
-    }
-  }
-
-  // BRAKE (0x03)
-  if (service === 0x03) {
-    if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 10) {
-      const pos = dv.getUint16(0, true) * 0.01;
-      const force = dv.getUint16(2, true);
-      const current = dv.getUint16(4, true) * 0.1;
-      const decel = dv.getInt16(6, true) * 0.01;
-      const active = dv.getUint8(8) !== 0;
-      const park = dv.getUint8(9) !== 0;
-      return {
-        kind: 'brake_status',
-        summary: `${pos.toFixed(2)} mm | ${force} N | ${park ? 'PARK' : active ? 'ACTIVE' : 'IDLE'}`,
-        fields: {
-          current_position: `${pos.toFixed(2)} mm`,
-          actuator_force: `${force} N`,
-          motor_current: `${current.toFixed(1)} A`,
-          longitudinal_accel: `${decel.toFixed(2)} m/s²`,
-          brake_system_active: active ? 'YES' : 'NO',
-          park_brake_state: park ? 'ENGAGED' : 'RELEASED',
-        },
-        rawValues: { pos, force, current, decel, active, park },
-      };
-    }
-  }
-
-  // MOTION (0x09)
-  if (service === 0x09) {
-    if (command === 0x01 && payloadLen >= 4) {
-      const linearX = dv.getInt16(0, true) * 0.001;
-      const angularZ = dv.getInt16(2, true) * 0.001;
-      return {
-        kind: 'motion_cmd_vel',
-        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
-        fields: {
-          linear_x: `${linearX.toFixed(3)} m/s`,
-          angular_z: `${angularZ.toFixed(3)} rad/s`,
-        },
-        rawValues: { linearX, angularZ },
-      };
-    }
-    if (command === 0x02 && payloadLen >= 4) {
-      const linearX = dv.getInt16(0, true) * 0.001;
-      const accel = dv.getInt16(2, true) * 0.01;
-      return {
-        kind: 'motion_linear_vel',
-        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | a=${accel.toFixed(2)} m/s²`,
-        fields: {
-          linear_x: `${linearX.toFixed(3)} m/s`,
-          target_accel: `${accel.toFixed(2)} m/s²`,
-        },
-        rawValues: { linearX, accel },
-      };
-    }
-    if (command === 0x03 && payloadLen >= 2) {
-      const angularZ = dv.getInt16(0, true) * 0.001;
-      return {
-        kind: 'motion_angular_vel',
-        summary: `ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
-        fields: {
-          angular_z: `${angularZ.toFixed(3)} rad/s`,
-        },
-        rawValues: { angularZ },
-      };
-    }
-    if (command === 0x04 && payloadLen >= 4) {
-      const angle = dv.getInt16(0, true) * 0.01;
-      const vel = dv.getUint16(2, true) * 0.01;
-      return {
-        kind: 'motion_steering_angle',
-        summary: `Target ${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° @ ${vel.toFixed(1)}°/s`,
-        fields: {
-          target_angle: `${angle.toFixed(2)} deg`,
-          target_angular_velocity: `${vel.toFixed(2)} deg/s`,
-        },
-        rawValues: { angle, vel },
-      };
-    }
-    if (command === 0x05 && payloadLen >= 4) {
-      const demand = dv.getUint16(0, true) * 0.01;
-      const decel = dv.getInt16(2, true) * 0.01;
-      return {
-        kind: 'motion_brake',
-        summary: `Demand ${demand.toFixed(1)}% | Decel ${decel.toFixed(2)} m/s²`,
-        fields: {
-          target_brake_demand: `${demand.toFixed(2)} %`,
-          target_deceleration: `${decel.toFixed(2)} m/s²`,
-        },
-        rawValues: { demand, decel },
-      };
-    }
-  }
-
-  // BMS (0x04)
-  if (service === 0x04) {
-    if (command === 0x02 && payloadLen >= 16) {
-      const packV = dv.getUint16(0, true) * 0.01;
-      const packI = dv.getInt16(2, true) * 0.1;
-      const soc = dv.getUint16(4, true) * 0.01;
-      const temp = dv.getInt16(6, true) * 0.1;
-      const minCell = dv.getUint16(8, true) * 0.001;
-      const maxCell = dv.getUint16(10, true) * 0.001;
-      const nomV = dv.getUint16(12, true) * 0.01;
-      const cells = dv.getUint8(14);
-      const tempSensors = dv.getUint8(15);
-      const deltaMv = Math.round((maxCell - minCell) * 1000);
-      return {
-        kind: 'bms_status',
-        summary: `${packV.toFixed(2)} V | ${packI.toFixed(1)} A | SoC ${soc.toFixed(1)}% | ${temp.toFixed(1)}°C (Δ${deltaMv}mV)`,
-        fields: {
-          pack_voltage: `${packV.toFixed(2)} V`,
-          pack_current: `${packI.toFixed(1)} A`,
-          state_of_charge: `${soc.toFixed(2)} %`,
-          bms_temperature: `${temp.toFixed(1)} °C`,
-          min_cell_voltage: `${minCell.toFixed(3)} V`,
-          max_cell_voltage: `${maxCell.toFixed(3)} V`,
-          cell_delta: `${deltaMv} mV`,
-          nominal_pack_voltage: `${nomV.toFixed(2)} V`,
-          cell_count: `${cells}`,
-          temp_sensor_count: `${tempSensors}`,
-        },
-        rawValues: { packV, packI, soc, temp, minCell, maxCell, deltaMv, nomV, cells, tempSensors },
-      };
-    }
-    if (command === 0x04 && payloadLen >= 3) {
-      const idx = dv.getUint8(0);
-      const v = dv.getUint16(1, true) * 0.001;
-      return { kind: 'bms_cell', summary: `Cell #${idx}: ${v.toFixed(3)} V`, fields: { cell_index: `${idx}`, cell_voltage: `${v.toFixed(3)} V` } };
-    }
-    if (command === 0x06 && payloadLen >= 3) {
-      const idx = dv.getUint8(0);
-      const t = dv.getInt16(1, true) * 0.1;
-      return { kind: 'bms_temp', summary: `Temp #${idx}: ${t.toFixed(1)} °C`, fields: { sensor_index: `${idx}`, temperature: `${t.toFixed(1)} °C` } };
-    }
-  }
-
-  // CALIBRATION (0x05)
-  if (service === 0x05) {
-    if (command === 0x03 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 8) {
-      const calState = CAL_STATES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
-      const routine = CAL_ROUTINES[dv.getUint8(1)] ?? hex(dv.getUint8(1));
-      const progress = dv.getUint8(2);
-      const stepId = dv.getUint8(3);
-      const lastFaultId = dv.getUint16(4, true);
-      const validMask = dv.getUint16(6, true);
-      return {
-        kind: 'cal_status',
-        summary: `${calState} | ${routine} (${progress}%)`,
-        fields: {
-          cal_state: calState,
-          active_routine: routine,
-          progress: `${progress} %`,
-          step_id: `${stepId}`,
-          last_fault: lastFaultId ? `${faultName(lastFaultId)} (${hex(lastFaultId, 4)})` : 'NONE',
-          valid_mask: hex(validMask, 4),
-        },
-        rawValues: { calState, routine, progress, stepId, lastFaultId, validMask },
-      };
-    }
-  }
-
-  // DIAGNOSTIC (0x06) — GET_FAULTS response (0x02) or unsolicited FAULT_EVENT (0x05) (10 bytes packed)
-  if (service === 0x06 && (command === 0x02 || command === 0x05) && payloadLen >= 10) {
+  // DIAGNOSTIC (0x01) — FAULTS response (0x01) or unsolicited FAULT_EVENT (0x04) (10 bytes packed)
+  if (service === 0x01 && (command === 0x01 || command === 0x04) && payloadLen >= 10) {
     const faultId = dv.getUint16(0, true);
     const severityCode = dv.getUint8(2);
     const stateCode = dv.getUint8(3);
@@ -903,8 +692,8 @@ export function decodePayload(msg) {
     };
   }
 
-  // DIAGNOSTIC (0x06) — GET_NET_STATS response (30 bytes packed)
-  if (service === 0x06 && command === 0x04 && messageClass === 0x5 && payloadLen >= 30) {
+  // DIAGNOSTIC (0x01) — NET_STATS response (0x03, 30 bytes packed)
+  if (service === 0x01 && command === 0x03 && isResp && payloadLen >= 30) {
     const resCode = dv.getUint8(0);
     const resName = RESULT_CODES[resCode] ?? hex(resCode);
     const trpId = dv.getUint8(1);
@@ -936,60 +725,314 @@ export function decodePayload(msg) {
     };
   }
 
-  // SENSORS (0x07) — IMU Data (18 bytes packed)
-  if (service === 0x07 && command === 0x01 && payloadLen >= 18) {
-    const ax = dv.getInt16(0, true) * 0.01;
-    const ay = dv.getInt16(2, true) * 0.01;
-    const az = dv.getInt16(4, true) * 0.01;
-    const gx = dv.getInt16(6, true) * 0.01;
-    const gy = dv.getInt16(8, true) * 0.01;
-    const gz = dv.getInt16(10, true) * 0.01;
-    const mx = dv.getInt16(12, true);
-    const my = dv.getInt16(14, true);
-    const mz = dv.getInt16(16, true);
+  // CALIBRATION (0x02)
+  if (service === 0x02 && command === 0x01 && (isStatus || (isResp && respOk)) && bodyLen >= 8) {
+    const calState = CAL_STATES[dv.getUint8(bodyOff + 0)] ?? hex(dv.getUint8(bodyOff + 0));
+    const routine = CAL_ROUTINES[dv.getUint8(bodyOff + 1)] ?? hex(dv.getUint8(bodyOff + 1));
+    const progress = dv.getUint8(bodyOff + 2);
+    const stepId = dv.getUint8(bodyOff + 3);
+    const lastFaultId = dv.getUint16(bodyOff + 4, true);
+    const validMask = dv.getUint16(bodyOff + 6, true);
     return {
-      kind: 'imu_data',
-      summary: `A(${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)}) m/s² | G(${gx.toFixed(1)}, ${gy.toFixed(1)}, ${gz.toFixed(1)}) °/s`,
+      kind: 'cal_status',
+      summary: `${calState} | ${routine} (${progress}%)`,
       fields: {
-        accel_xyz: `${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)} m/s²`,
-        gyro_xyz: `${gx.toFixed(2)}, ${gy.toFixed(2)}, ${gz.toFixed(2)} deg/s`,
-        mag_xyz: `${mx}, ${my}, ${mz} uT`,
+        cal_state: calState,
+        active_routine: routine,
+        progress: `${progress} %`,
+        step_id: `${stepId}`,
+        last_fault: lastFaultId ? `${faultName(lastFaultId)} (${hex(lastFaultId, 4)})` : 'NONE',
+        valid_mask: hex(validMask, 4),
       },
-      rawValues: { ax, ay, az, gx, gy, gz, mx, my, mz },
+      rawValues: { calState, routine, progress, stepId, lastFaultId, validMask },
     };
   }
 
-  // LIGHTING (0x08)
-  if (service === 0x08) {
-    if (command === 0x04 && payloadLen >= 6) {
-      const head = LIGHT_STATES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
-      const brake = LIGHT_STATES[dv.getUint8(1)] ?? hex(dv.getUint8(1));
-      const left = LIGHT_STATES[dv.getUint8(2)] ?? hex(dv.getUint8(2));
-      const right = LIGHT_STATES[dv.getUint8(3)] ?? hex(dv.getUint8(3));
-      const hazard = LIGHT_STATES[dv.getUint8(4)] ?? hex(dv.getUint8(4));
-      const faultFlags = dv.getUint8(5);
+  // PARAMETERS (0x03)
+  if (service === 0x03) {
+    if (command === 0x01 && !isResp && payloadLen >= 2) {
+      const paramId = dv.getUint16(0, true);
+      return { kind: 'param_read', summary: `READ param ${hex(paramId, 4)}`, fields: { param_id: hex(paramId, 4) } };
+    }
+    if (command === 0x01 && isResp && respOk && bodyLen >= 2) {
+      const paramId = dv.getUint16(bodyOff, true);
+      const valBytes = payload.slice(bodyOff + 2);
+      return { kind: 'param_read_resp', summary: `PARAM ${hex(paramId, 4)} = ${bytesToHex(valBytes)}`, fields: { param_id: hex(paramId, 4), value: bytesToHex(valBytes) } };
+    }
+    if (command === 0x02 && !isResp && payloadLen >= 3) {
+      const paramId = dv.getUint16(0, true);
+      const valBytes = payload.slice(2);
+      return { kind: 'param_write', summary: `WRITE ${hex(paramId, 4)} = ${bytesToHex(valBytes)}`, fields: { param_id: hex(paramId, 4), value: bytesToHex(valBytes) } };
+    }
+  }
+
+  // MOTION (0x04) — SETPOINT streams
+  if (service === 0x04) {
+    if (command === 0x01 && payloadLen >= 4) {
+      const linearX = dv.getInt16(0, true) * 0.001;
+      const angularZ = dv.getInt16(2, true) * 0.001;
+      return {
+        kind: 'motion_cmd_vel',
+        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
+        fields: { linear_x: `${linearX.toFixed(3)} m/s`, angular_z: `${angularZ.toFixed(3)} rad/s` },
+        rawValues: { linearX, angularZ },
+      };
+    }
+    if (command === 0x02 && payloadLen >= 4) {
+      const linearX = dv.getInt16(0, true) * 0.001;
+      const accel = dv.getInt16(2, true) * 0.01;
+      return {
+        kind: 'motion_linear_vel',
+        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | a=${accel.toFixed(2)} m/s²`,
+        fields: { linear_x: `${linearX.toFixed(3)} m/s`, target_accel: `${accel.toFixed(2)} m/s²` },
+        rawValues: { linearX, accel },
+      };
+    }
+    if (command === 0x03 && payloadLen >= 2) {
+      const angularZ = dv.getInt16(0, true) * 0.001;
+      return {
+        kind: 'motion_angular_vel',
+        summary: `ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
+        fields: { angular_z: `${angularZ.toFixed(3)} rad/s` },
+        rawValues: { angularZ },
+      };
+    }
+    if (command === 0x04 && payloadLen >= 4) {
+      const angle = dv.getInt16(0, true) * 0.01;
+      const vel = dv.getUint16(2, true) * 0.01;
+      return {
+        kind: 'motion_steering_angle',
+        summary: `Target ${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° @ ${vel.toFixed(1)}°/s`,
+        fields: { target_angle: `${angle.toFixed(2)} deg`, target_angular_velocity: `${vel.toFixed(2)} deg/s` },
+        rawValues: { angle, vel },
+      };
+    }
+    if (command === 0x05 && payloadLen >= 4) {
+      const demand = dv.getUint16(0, true) * 0.01;
+      const decel = dv.getInt16(2, true) * 0.01;
+      return {
+        kind: 'motion_brake',
+        summary: `Demand ${demand.toFixed(1)}% | Decel ${decel.toFixed(2)} m/s²`,
+        fields: { target_brake_demand: `${demand.toFixed(2)} %`, target_deceleration: `${decel.toFixed(2)} m/s²` },
+        rawValues: { demand, decel },
+      };
+    }
+  }
+
+  // TRACTION (0x05)
+  if (service === 0x05) {
+    if (command === 0x01 && (isStatus || (isResp && respOk)) && bodyLen >= 10) {
+      const speed = dv.getInt16(bodyOff + 0, true) * 0.001;
+      const current = dv.getInt16(bodyOff + 2, true) * 0.1;
+      const invTemp = dv.getInt16(bodyOff + 4, true) * 0.1;
+      const motTemp = dv.getInt16(bodyOff + 6, true) * 0.1;
+      const flags = dv.getUint8(bodyOff + 8);
+      const torqueLimitPct = dv.getUint8(bodyOff + 9);
+      const slip = (flags & 0x01) !== 0 ? 1 : 0;
+      return {
+        kind: 'traction_status',
+        summary: `${speed >= 0 ? '+' : ''}${speed.toFixed(3)} m/s | ${current.toFixed(1)} A | Mot ${motTemp.toFixed(1)}°C | Lim ${torqueLimitPct}%`,
+        fields: {
+          current_speed: `${speed.toFixed(3)} m/s`,
+          motor_current: `${current.toFixed(1)} A`,
+          inverter_temp: `${invTemp.toFixed(1)} °C`,
+          motor_temp: `${motTemp.toFixed(1)} °C`,
+          flags: hex(flags),
+          torque_limit_pct: `${torqueLimitPct} %`,
+        },
+        rawValues: { speed, current, invTemp, motTemp, flags, torqueLimitPct, slip },
+      };
+    }
+    if (command === 0x02 && !isResp && payloadLen >= 2) {
+      const limit = dv.getUint16(0, true) * 0.01;
+      return { kind: 'traction_torque', summary: `Torque Limit: ${limit.toFixed(2)} %`, fields: { torque_limit: `${limit.toFixed(2)} %` } };
+    }
+  }
+
+  // STEERING (0x06)
+  if (service === 0x06) {
+    if (command === 0x01 && (isStatus || (isResp && respOk)) && bodyLen >= 9) {
+      const angle = dv.getInt16(bodyOff + 0, true) * 0.01;
+      const current = dv.getInt16(bodyOff + 2, true) * 0.1;
+      const temp = dv.getInt16(bodyOff + 4, true) * 0.1;
+      const yaw = dv.getInt16(bodyOff + 6, true) * 0.01;
+      const flags = dv.getUint8(bodyOff + 8);
+      const tracking = (flags & 0x01) !== 0;
+      return {
+        kind: 'steering_status',
+        summary: `${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° | ${current.toFixed(1)} A | Yaw ${yaw.toFixed(2)}°/s`,
+        fields: {
+          current_angle: `${angle.toFixed(2)} deg`,
+          motor_current: `${current.toFixed(1)} A`,
+          motor_temp: `${temp.toFixed(1)} °C`,
+          yaw_rate: `${yaw.toFixed(2)} deg/s`,
+          flags: hex(flags),
+        },
+        rawValues: { angle, current, temp, yaw, flags, tracking },
+      };
+    }
+  }
+
+  // BRAKE (0x07)
+  if (service === 0x07) {
+    if (command === 0x01 && (isStatus || (isResp && respOk)) && bodyLen >= 9) {
+      const pos = dv.getUint16(bodyOff + 0, true) * 0.01;
+      const force = dv.getUint16(bodyOff + 2, true);
+      const current = dv.getInt16(bodyOff + 4, true) * 0.1;
+      const decel = dv.getInt16(bodyOff + 6, true) * 0.01;
+      const flags = dv.getUint8(bodyOff + 8);
+      const active = (flags & 0x01) !== 0;
+      const park = (flags & 0x02) !== 0;
+      return {
+        kind: 'brake_status',
+        summary: `${pos.toFixed(2)} mm | ${force} N | ${park ? 'PARK' : active ? 'ACTIVE' : 'IDLE'}`,
+        fields: {
+          current_position: `${pos.toFixed(2)} mm`,
+          actuator_force: `${force} N`,
+          motor_current: `${current.toFixed(1)} A`,
+          longitudinal_accel: `${decel.toFixed(2)} m/s²`,
+          flags: hex(flags),
+        },
+        rawValues: { pos, force, current, decel, flags, active, park },
+      };
+    }
+  }
+
+  // BMS (0x08)
+  if (service === 0x08 && (isStatus || (isResp && respOk))) {
+    if (command === 0x01 && bodyLen >= 16) {
+      const packV = dv.getUint16(bodyOff + 0, true) * 0.01;
+      const packI = dv.getInt16(bodyOff + 2, true) * 0.1;
+      const soc = dv.getUint16(bodyOff + 4, true) * 0.01;
+      const temp = dv.getInt16(bodyOff + 6, true) * 0.1;
+      const minCell = dv.getUint16(bodyOff + 8, true) * 0.001;
+      const maxCell = dv.getUint16(bodyOff + 10, true) * 0.001;
+      const nomV = dv.getUint16(bodyOff + 12, true) * 0.01;
+      const cells = dv.getUint8(bodyOff + 14);
+      const tempSensors = dv.getUint8(bodyOff + 15);
+      const deltaMv = Math.round((maxCell - minCell) * 1000);
+      return {
+        kind: 'bms_status',
+        summary: `${packV.toFixed(2)} V | ${packI.toFixed(1)} A | SoC ${soc.toFixed(1)}% | ${temp.toFixed(1)}°C (Δ${deltaMv}mV)`,
+        fields: {
+          pack_voltage: `${packV.toFixed(2)} V`,
+          pack_current: `${packI.toFixed(1)} A`,
+          state_of_charge: `${soc.toFixed(2)} %`,
+          bms_temperature: `${temp.toFixed(1)} °C`,
+          min_cell_voltage: `${minCell.toFixed(3)} V`,
+          max_cell_voltage: `${maxCell.toFixed(3)} V`,
+          cell_delta: `${deltaMv} mV`,
+          nominal_pack_voltage: `${nomV.toFixed(2)} V`,
+          cell_count: `${cells}`,
+          temp_sensor_count: `${tempSensors}`,
+        },
+        rawValues: { packV, packI, soc, temp, minCell, maxCell, deltaMv, nomV, cells, tempSensors },
+      };
+    }
+    if (command === 0x02 && bodyLen >= 2) {
+      const startIdx = dv.getUint8(bodyOff);
+      const count = dv.getUint8(bodyOff + 1);
+      const volts = [];
+      for (let i = 0; i < count && (bodyOff + 2 + i * 2 + 1) < payloadLen; i++) {
+        volts.push(`${(dv.getUint16(bodyOff + 2 + i * 2, true) * 0.001).toFixed(3)}V`);
+      }
+      return {
+        kind: 'bms_cell',
+        summary: `Cells #${startIdx}..#${startIdx + count - 1} (${count}): ${volts.slice(0, 4).join(', ')}${volts.length > 4 ? '…' : ''}`,
+        fields: { start_index: `${startIdx}`, count: `${count}`, voltages: volts.join(', ') },
+      };
+    }
+    if (command === 0x03 && bodyLen >= 2) {
+      const startIdx = dv.getUint8(bodyOff);
+      const count = dv.getUint8(bodyOff + 1);
+      const temps = [];
+      for (let i = 0; i < count && (bodyOff + 2 + i * 2 + 1) < payloadLen; i++) {
+        temps.push(`${(dv.getInt16(bodyOff + 2 + i * 2, true) * 0.1).toFixed(1)}°C`);
+      }
+      return {
+        kind: 'bms_temp',
+        summary: `Temps #${startIdx}..#${startIdx + count - 1}: ${temps.join(', ')}`,
+        fields: { start_index: `${startIdx}`, count: `${count}`, temperatures: temps.join(', ') },
+      };
+    }
+    if (command === 0x04 && bodyLen >= 5) {
+      const cellCount = dv.getUint8(bodyOff);
+      const mask = dv.getUint32(bodyOff + 1, true);
+      return {
+        kind: 'bms_balancing',
+        summary: `Balancing (${cellCount}S): mask=${hex(mask, 8)}`,
+        fields: { cell_count: `${cellCount}`, balancing_mask: hex(mask, 8) },
+      };
+    }
+  }
+
+  // IMU (0x09)
+  if (service === 0x09 && (isStatus || (isResp && respOk))) {
+    if (command === 0x01 && bodyLen >= 18) {
+      const ax = dv.getInt16(bodyOff + 0, true) * 0.01;
+      const ay = dv.getInt16(bodyOff + 2, true) * 0.01;
+      const az = dv.getInt16(bodyOff + 4, true) * 0.01;
+      const gx = dv.getInt16(bodyOff + 6, true) * 0.01;
+      const gy = dv.getInt16(bodyOff + 8, true) * 0.01;
+      const gz = dv.getInt16(bodyOff + 10, true) * 0.01;
+      const mx = dv.getInt16(bodyOff + 12, true) * 0.1;
+      const my = dv.getInt16(bodyOff + 14, true) * 0.1;
+      const mz = dv.getInt16(bodyOff + 16, true) * 0.1;
+      return {
+        kind: 'imu_data',
+        summary: `A(${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)}) m/s² | G(${gx.toFixed(1)}, ${gy.toFixed(1)}, ${gz.toFixed(1)}) °/s`,
+        fields: {
+          accel_xyz: `${ax.toFixed(2)}, ${ay.toFixed(2)}, ${az.toFixed(2)} m/s²`,
+          gyro_xyz: `${gx.toFixed(2)}, ${gy.toFixed(2)}, ${gz.toFixed(2)} deg/s`,
+          mag_xyz: `${mx.toFixed(1)}, ${my.toFixed(1)}, ${mz.toFixed(1)} uT`,
+        },
+        rawValues: { ax, ay, az, gx, gy, gz, mx, my, mz },
+      };
+    }
+    if ((command === 0x02 || command === 0x03 || command === 0x04) && bodyLen >= 6) {
+      const scale = command === 0x04 ? 0.1 : 0.01;
+      const unit = command === 0x02 ? 'm/s²' : command === 0x03 ? 'deg/s' : 'uT';
+      const x = dv.getInt16(bodyOff + 0, true) * scale;
+      const y = dv.getInt16(bodyOff + 2, true) * scale;
+      const z = dv.getInt16(bodyOff + 4, true) * scale;
+      return {
+        kind: 'imu_axis',
+        summary: `${commandName(service, command)} (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) ${unit}`,
+        fields: { x: `${x.toFixed(2)} ${unit}`, y: `${y.toFixed(2)} ${unit}`, z: `${z.toFixed(2)} ${unit}` },
+      };
+    }
+  }
+
+  // LIGHTING (0x0A)
+  if (service === 0x0A) {
+    if ((command === 0x01 || (command === 0x02 && isResp)) && (isStatus || (isResp && respOk)) && bodyLen >= 6) {
+      const head = LIGHT_STATES[dv.getUint8(bodyOff + 0)] ?? hex(dv.getUint8(bodyOff + 0));
+      const brake = LIGHT_STATES[dv.getUint8(bodyOff + 1)] ?? hex(dv.getUint8(bodyOff + 1));
+      const left = LIGHT_STATES[dv.getUint8(bodyOff + 2)] ?? hex(dv.getUint8(bodyOff + 2));
+      const right = LIGHT_STATES[dv.getUint8(bodyOff + 3)] ?? hex(dv.getUint8(bodyOff + 3));
+      const hazard = LIGHT_STATES[dv.getUint8(bodyOff + 4)] ?? hex(dv.getUint8(bodyOff + 4));
+      const faultFlags = dv.getUint8(bodyOff + 5);
       return {
         kind: 'lighting_status',
         summary: `Head:${head} Brake:${brake} L:${left} R:${right} Haz:${hazard}`,
-        fields: {
-          headlight: head,
-          brake_light: brake,
-          turn_left: left,
-          turn_right: right,
-          hazard,
-          fault_flags: hex(faultFlags),
-        },
+        fields: { headlight: head, brake_light: brake, turn_left: left, turn_right: right, hazard, fault_flags: hex(faultFlags) },
         rawValues: { head, brake, left, right, hazard, faultFlags },
       };
     }
-    if ((command === 0x01 || command === 0x02) && payloadLen >= 1) {
+    if (command === 0x02 && !isResp && payloadLen >= 2) {
       const light = LIGHT_IDS[dv.getUint8(0)] ?? hex(dv.getUint8(0));
-      return {
-        kind: 'lighting_cmd',
-        summary: `${command === 0x01 ? 'Turn ON' : 'Turn OFF'} ${light}`,
-        fields: { light_id: light },
-      };
+      const on = dv.getUint8(1) !== 0;
+      return { kind: 'lighting_cmd', summary: `${light} -> ${on ? 'ON' : 'OFF'}`, fields: { light_id: light, state: on ? 'ON' : 'OFF' } };
     }
+  }
+
+  if (isResp && payloadLen >= 1) {
+    const res = RESULT_CODES[dv.getUint8(0)] ?? hex(dv.getUint8(0));
+    return {
+      kind: 'generic_resp',
+      summary: payloadLen > 1 ? `${res} | ${bytesToHex(payload.slice(1))}` : res,
+      fields: { result: res },
+    };
   }
 
   // Fallback raw hex summary

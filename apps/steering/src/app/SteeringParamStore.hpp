@@ -34,7 +34,7 @@ public:
     void init();
 
     /**
-     * @brief Register GET/SET/SAVE/RESTORE parameter handlers on DEOS_SERVICE_STEERING.
+     * @brief Register READ/WRITE/SAVE/RESTORE_DEFAULTS handlers on DEOS_SERVICE_PARAMETERS (0x03).
      */
     void register_handlers();
 
@@ -62,14 +62,22 @@ private:
     static void put_f32_le(uint8_t *dst, float val);
     static float get_f32_le(const uint8_t *src);
 
-    static int get_parameter_cb(const deos_message_t *msg, void *user_data);
-    static int set_parameter_cb(const deos_message_t *msg, void *user_data);
+    static deos_result_t param_read_cb(const deos_message_t *req,
+                                       uint8_t *out_buf,
+                                       uint8_t *out_len,
+                                       void *user_data);
+    static deos_result_t param_write_cb(const deos_message_t *cmd,
+                                        uint8_t *out_resp_buf,
+                                        uint8_t *out_resp_len,
+                                        void *user_data);
     static int save_parameters_cb(const deos_message_t *msg, void *user_data);
     static int restore_defaults_cb(const deos_message_t *msg, void *user_data);
     static void nvs_work_handler(struct k_work *work);
 
-    int handle_get_parameter(const deos_message_t *msg);
-    int handle_set_parameter(const deos_message_t *msg);
+    deos_result_t handle_param_read(const deos_message_t *req,
+                                    uint8_t *out_buf,
+                                    uint8_t *out_len);
+    deos_result_t handle_param_write(const deos_message_t *cmd);
     int handle_save_parameters(const deos_message_t *msg);
     int handle_restore_defaults(const deos_message_t *msg);
     void execute_nvs_work();

@@ -161,9 +161,9 @@ int main(void)
         memset(&msg, 0, sizeof(msg));
         
         msg.priority = DEOS_PRIO_NETWORK;
-        msg.message_class = DEOS_CLASS_NETWORK;
+        msg.message_class = DEOS_CLASS_REQUEST;
         msg.service = DEOS_SERVICE_SYSTEM;
-        msg.destination = DEOS_NODE_TEXTUAL;
+        msg.destination = DEOS_NODE_MAIN_STM32;
         msg.source = DEOS_NODE_GROUND_CONTROL;
         
         msg.version = DEOS_PROTOCOL_VERSION;

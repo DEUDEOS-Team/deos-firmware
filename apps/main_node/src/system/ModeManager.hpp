@@ -9,13 +9,12 @@
 /**
  * @brief Authoritative vehicle operating mode manager on MAIN_STM32.
  *
- * Owns the vehicle-wide ICD operating mode (DEOS_MODE_NORMAL, MANUAL,
- * AUTONOMOUS, SERVICE, TEST) and exposes DEOS SYSTEM GET_MODE / SET_MODE
- * protocol handlers:
- *   - GET_MODE (REQUEST): readable by any authenticated node on the network.
- *   - SET_MODE (COMMAND / REQUEST): strictly operator-only (defense-in-depth on
- *     top of AccessPolicy) and rejected while the vehicle is armed/moving or
- *     calibrating (only allowed in STANDBY, SAFE, or FAULT).
+ * Owns the vehicle-wide ICD v2.0 operating mode (MANUAL, AUTONOMOUS, SERVICE,
+ * TEST) and exposes DEOS SYSTEM / MODE (0x02) Pattern A handlers:
+ *   - REQUEST / SUBSCRIBE: readable/subscribable by any authenticated node.
+ *   - COMMAND: strictly operator-only (defense-in-depth on top of AccessPolicy)
+ *     and rejected while the vehicle is armed/moving or calibrating (only
+ *     allowed in STANDBY, SAFE, or FAULT).
  */
 class ModeManager : public IVehicleModeProvider {
 public:
@@ -24,7 +23,7 @@ public:
     ModeManager &operator=(const ModeManager &) = delete;
 
     /**
-     * @brief Register DEOS GET_MODE and SET_MODE handlers on DEOS_NODE_MAIN_STM32.
+     * @brief Register DEOS SYSTEM / MODE telemetry & command handlers on DEOS_NODE_MAIN_STM32.
      * Must be called after deos_init() and before deos_start().
      */
     int register_handlers();
@@ -42,11 +41,19 @@ public:
     static const char *mode_name(deos_mode_t mode);
 
 private:
-    static int get_mode_rx_cb(const deos_message_t *msg, void *user_data);
-    static int set_mode_rx_cb(const deos_message_t *msg, void *user_data);
+    static deos_result_t mode_telemetry_cb(const deos_message_t *req,
+                                           uint8_t *out_buf,
+                                           uint8_t *out_len,
+                                           void *user_data);
+    static deos_result_t mode_command_cb(const deos_message_t *cmd,
+                                         uint8_t *out_resp_buf,
+                                         uint8_t *out_resp_len,
+                                         void *user_data);
 
-    int handle_get_mode(const deos_message_t *msg) const;
-    int handle_set_mode(const deos_message_t *msg);
+    deos_result_t handle_get_mode(uint8_t *out_buf, uint8_t *out_len) const;
+    deos_result_t handle_set_mode(const deos_message_t *cmd,
+                                  uint8_t *out_resp_buf,
+                                  uint8_t *out_resp_len);
 
     atomic_t current_mode_ = ATOMIC_INIT(static_cast<atomic_val_t>(AppConfig::kDefaultVehicleMode));
 };

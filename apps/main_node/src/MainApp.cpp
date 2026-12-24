@@ -150,7 +150,7 @@ void MainApp::on_state_changed(deos_state_t old_state,
                                          ? DEOS_PRIO_EMERGENCY : DEOS_PRIO_CONTROL;
         const uint8_t state_byte = static_cast<uint8_t>(new_state);
         const int ret = deos_send(DEOS_NODE_GLOBAL_BROADCAST, prio, DEOS_CLASS_COMMAND,
-                                  DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+                                  DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_STATE,
                                   &state_byte, sizeof(state_byte));
         if (ret != 0) {
             LOG_WRN("Failed to broadcast state %s: %d", deos_state_name(new_state), ret);

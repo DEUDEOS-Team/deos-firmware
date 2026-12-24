@@ -103,35 +103,19 @@ bool AccessPolicy::is_source_allowed_on_transport(deos_node_id_t source_node,
 }
 
 bool AccessPolicy::is_emergency_fault_state_cmd(const deos_message_t &msg) {
-    if (msg.service != DEOS_SERVICE_SYSTEM ||
-        msg.command != DEOS_CMD_SYSTEM_SET_STATE ||
-        msg.payload_len != 1U) {
-        return false;
-    }
-    if (msg.message_class != DEOS_CLASS_COMMAND &&
-        msg.message_class != DEOS_CLASS_REQUEST) {
-        return false;
-    }
-    return (static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_FAULT);
+    return (msg.service == DEOS_SERVICE_SYSTEM &&
+            msg.command == DEOS_CMD_SYSTEM_STATE &&
+            msg.message_class == DEOS_CLASS_COMMAND &&
+            msg.payload_len == 1U &&
+            static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_FAULT);
 }
 
 bool AccessPolicy::is_safe_state_cmd(const deos_message_t &msg) {
-    if (msg.service != DEOS_SERVICE_SYSTEM ||
-        msg.command != DEOS_CMD_SYSTEM_SET_STATE ||
-        msg.payload_len != 1U) {
-        return false;
-    }
-    if (msg.message_class != DEOS_CLASS_COMMAND &&
-        msg.message_class != DEOS_CLASS_REQUEST) {
-        return false;
-    }
-    return (static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_SAFE);
-}
-
-bool AccessPolicy::is_parameter_write_cmd(uint8_t command) {
-    return (command == DEOS_CMD_SET_PARAMETER ||
-            command == DEOS_CMD_SAVE_PARAMETERS ||
-            command == DEOS_CMD_RESTORE_DEFAULTS);
+    return (msg.service == DEOS_SERVICE_SYSTEM &&
+            msg.command == DEOS_CMD_SYSTEM_STATE &&
+            msg.message_class == DEOS_CLASS_COMMAND &&
+            msg.payload_len == 1U &&
+            static_cast<deos_state_t>(msg.payload[0]) == DEOS_STATE_SAFE);
 }
 
 bool AccessPolicy::is_calibration_write_cmd(uint8_t command) {
@@ -160,52 +144,55 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
         return (role == Role::OPERATOR || AppConfig::is_estop_owner_node(msg.source));
     }
 
-    /* Passive telemetry, responses, events, and network health frames are allowed for all valid roles */
+    /* Passive telemetry, responses, and async events are allowed for all valid roles */
     if (msg.message_class == DEOS_CLASS_RESPONSE ||
         msg.message_class == DEOS_CLASS_STATUS ||
-        msg.message_class == DEOS_CLASS_EVENT ||
-        msg.message_class == DEOS_CLASS_NETWORK) {
+        msg.message_class == DEOS_CLASS_EVENT) {
         return true;
     }
 
-    /* Parameter / configuration writes are strictly operator-only */
-    if (msg.message_class == DEOS_CLASS_CONFIG || is_parameter_write_cmd(msg.command)) {
-        return (role == Role::OPERATOR);
-    }
-
-    /* Service-specific management ACL (commands are forwarded without mode/sender blocking) */
+    /* Service-specific management ACL (v2.0 Pattern A: class distinguishes read vs write) */
     switch (msg.service) {
     case DEOS_SERVICE_SYSTEM:
-        if (msg.command == DEOS_CMD_SYSTEM_SET_STATE) {
-            /* Normal state changes: operator & autonomy only (fine-grained rules in MainApp) */
-            return (role == Role::OPERATOR || role == Role::AUTONOMY);
-        }
-        if (msg.command == DEOS_CMD_SYSTEM_RESET_NODE ||
-            msg.command == DEOS_CMD_SYSTEM_SET_MODE) {
-            return (role == Role::OPERATOR);
+        if (msg.message_class == DEOS_CLASS_COMMAND) {
+            if (msg.command == DEOS_CMD_SYSTEM_STATE) {
+                /* Normal state changes: operator & autonomy only (fine-grained rules in MainApp) */
+                return (role == Role::OPERATOR || role == Role::AUTONOMY);
+            }
+            if (msg.command == DEOS_CMD_SYSTEM_MODE) {
+                return (role == Role::OPERATOR);
+            }
         }
         return true;
 
     case DEOS_SERVICE_DIAGNOSTIC:
-        if (msg.command == DEOS_CMD_DIAG_CLEAR_FAULTS) {
+        if (msg.message_class == DEOS_CLASS_COMMAND &&
+            msg.command == DEOS_CMD_DIAG_CLEAR_FAULTS) {
             /* Autonomy PC and ECUs must never clear latched vehicle faults */
             return (role == Role::OPERATOR);
         }
         return true;
 
     case DEOS_SERVICE_CALIBRATION:
-        if (is_calibration_write_cmd(msg.command)) {
-            /* Calibration routines are strictly operator-controlled */
+        if (msg.message_class == DEOS_CLASS_COMMAND &&
+            is_calibration_write_cmd(msg.command)) {
+            /* Calibration actions are strictly operator-controlled */
             return (role == Role::OPERATOR);
         }
         return true;
 
+    case DEOS_SERVICE_PARAMETERS:
+        /* Parameter reads are open to valid roles; WRITE/SAVE/RESTORE_DEFAULTS are operator-only */
+        return (msg.message_class == DEOS_CLASS_REQUEST || role == Role::OPERATOR);
+
+    case DEOS_SERVICE_MOTION:
     case DEOS_SERVICE_TRACTION:
     case DEOS_SERVICE_STEERING:
     case DEOS_SERVICE_BRAKE:
+    case DEOS_SERVICE_BMS:
+    case DEOS_SERVICE_IMU:
     case DEOS_SERVICE_LIGHTING:
-    case DEOS_SERVICE_MOTION:
-        /* Router does not block actuator, lighting, or unified motion commands */
+        /* Router does not block actuator, telemetry, or unified motion traffic */
         return true;
 
     default:
@@ -246,14 +233,16 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
         return -EACCES;
     }
 
-    /* Non-blocking advisory warning: ROS_BRIDGE sending COMMANDs while vehicle is in MANUAL mode */
+    /* Non-blocking advisory warning: ROS_BRIDGE sending COMMAND/SETPOINT while in MANUAL mode */
     if (current_mode() == DEOS_MODE_MANUAL &&
         msg->source == DEOS_NODE_ROS_BRIDGE &&
-        msg->message_class == DEOS_CLASS_COMMAND &&
+        (msg->message_class == DEOS_CLASS_COMMAND ||
+         msg->message_class == DEOS_CLASS_SETPOINT) &&
         !is_emergency_fault_state_cmd(*msg)) {
         if (should_log_manual_autonomy_warning(k_uptime_get_32())) {
-            LOG_WRN("[MODE] ROS_BRIDGE sent COMMAND in MANUAL mode (forwarded): "
+            LOG_WRN("[MODE] ROS_BRIDGE sent %s in MANUAL mode (forwarded): "
                     "dst=%s (0x%02X) Srv=%s Cmd=%s(0x%02X)",
+                    deos_class_name(msg->message_class),
                     deos_node_name(msg->destination), msg->destination,
                     deos_service_name(msg->service),
                     deos_command_name(msg->service, msg->command), msg->command);

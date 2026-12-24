@@ -34,14 +34,14 @@ public:
     virtual uint16_t last_fault_id() const { return DEOS_FAULT_IMU_READ_FAILED; }
 
     /**
-     * @brief Read one uncompensated physical sample scaled into DEOS ICD units.
+     * @brief Read one uncompensated physical sample scaled into DEOS v2.0 ICD units.
      *
-     * Output units (deos_sensor_imu_payload):
+     * Output units (deos_imu_all_payload):
      *   - accel_x/y/z: 0.01 m/s^2
      *   - gyro_x/y/z:  0.01 deg/s
-     *   - mag_x/y/z:   1 uT
+     *   - mag_x/y/z:   0.1 uT
      *
      * @return 0 on success, negative errno on hardware/bus error.
      */
-    virtual int read_sample(struct deos_sensor_imu_payload &out) = 0;
+    virtual int read_sample(struct deos_imu_all_payload &out) = 0;
 };

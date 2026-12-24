@@ -5,10 +5,10 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: b172467df86714142d8afd6462eeec21c9996b41
-  docs: bb496b584a88c1599a1a5c62c7648542f58ed7f4
-  deos_core: fc5501d3c51f663b33515b50f75b698039659357
-  deos_protocol: 38bef3be27749aab57f8be0af0951f87b06dc0f6
+  firmware: baf737d70d90e5cd5031f5f649d99a0a3f5a587b
+  docs: cb696df47d58868f406c3f509b413630a2b4dd8e
+  deos_core: 958fa80a386329741d435a2e79d8d2c83a719b9b
+  deos_protocol: 7b96848cefb22e1aa022f06d857286ecb57bc191
   deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
 confidence_rule: source-code-overrides-this-file
 ```
@@ -89,7 +89,7 @@ Canonical lookup paths:
 Stable snapshot facts:
 
 ```yaml
-protocol_version: 0x12
+protocol_version: 0x20
 max_payload_bytes: 60
 universal_frame:
   header_bytes: 9
@@ -111,17 +111,17 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 
 | ID | Symbol | Runtime ownership / route |
 |---:|---|---|
-| `0x01` | `DEOS_NODE_TEXTUAL` | Reserved ICD node ID (currently unused / unrouted) |
+| `0x00` | `DEOS_NODE_INVALID` | Invalid / unassigned |
+| `0x01` | `DEOS_NODE_MAIN_STM32` | `apps/main_node`; local on router (state authority, lighting, router) |
 | `0x02` | `DEOS_NODE_GROUND_CONTROL` | Python/ground station over UART LoRa |
-| `0x03` | `DEOS_NODE_MAIN_STM32` | `apps/main_node`; local on router |
-| `0x04` | `DEOS_NODE_ROS_BRIDGE` | Ethernet ROS bridge |
+| `0x03` | `DEOS_NODE_ROS_BRIDGE` | Ethernet Connected-UDP (`192.168.1.20:5001`) ROS 2 bridge |
 | `0x10` | `DEOS_NODE_TRACTION` | `apps/traction`; CAN-FD |
-| `0x11` | `DEOS_NODE_STEERING` | intended `apps/steering`; CAN-FD |
+| `0x11` | `DEOS_NODE_STEERING` | `apps/steering`; CAN-FD |
 | `0x12` | `DEOS_NODE_BRAKE` | intended `apps/brake`; CAN-FD |
-| `0x13` | `DEOS_NODE_IMU` | hosted locally by `main_node` |
+| `0x13` | `DEOS_NODE_IMU` | hosted locally by `main_node` (`DEOS_SERVICE_IMU = 0x09`) |
 | `0x20` | `DEOS_NODE_BMS_MAIN` | hosted by `bms_gateway`; CAN-FD |
 | `0x21` | `DEOS_NODE_BMS_AUX` | hosted by `bms_gateway`; CAN-FD |
-| `0x30` | `DEOS_NODE_BMS_GATEWAY` | physical `apps/bms_gateway`; CAN-FD |
+| `0x22` | `DEOS_NODE_BMS_GATEWAY` | physical `apps/bms_gateway`; CAN-FD |
 | `0xF0` | `DEOS_NODE_DIAG_TOOL` | User USB CDC ACM diagnostic tool on `main_node` (`USB_CDC`) and CAN-FD diagnostic bridges (`apps/diagnosis_control_node`, `apps/diagnosis_active_node`); `Role::OPERATOR` |
 | `0xFE` | `DEOS_NODE_CAN_BROADCAST` | local delivery plus CAN-only forwarding |
 | `0xFF` | `DEOS_NODE_GLOBAL_BROADCAST` | local delivery plus all registered physical transports except ingress |
@@ -129,32 +129,22 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 ### SERVICES_AND_COMMANDS
 
 ```yaml
-SYSTEM_0x00:
-  GET_STATE: 0x01
-  SET_STATE: 0x02
-  GET_MODE: 0x03
-  SET_MODE: 0x04
-  RESET_NODE: 0x05
-  GET_NODE_INFO: 0x06
-  HEARTBEAT: 0x07
-  PING: 0x08
-  PONG: 0x09
-  SUBSCRIBE: 0x0A
-  UNSUBSCRIBE: 0x0B
-  GET_SUBSCRIPTIONS: 0x0C
-TRACTION_0x01: {GET_STATUS: 0x02, SET_TORQUE_LIMIT: 0x05} # 0x01 & 0x04 (SET_GEAR) reserved
-STEERING_0x02: {GET_STATUS: 0x02, SET_MODE: 0x04} # 0x01 reserved
-BRAKE_0x03: {GET_STATUS: 0x02, SET_MODE: 0x04, SET_PARK: 0x05, SET_PREFILL: 0x06} # 0x01 reserved
-BMS_0x04: {GET_STATUS: 0x01, STATUS: 0x02, GET_CELL_VOLTAGES: 0x03, CELL_VOLTAGE: 0x04, GET_TEMPERATURES: 0x05, TEMPERATURE: 0x06, GET_BALANCING: 0x07, BALANCING: 0x08}
-CALIBRATION_0x05: {START: 0x01, ABORT: 0x02, GET_STATUS: 0x03, SAVE_RESULT: 0x04, CLEAR_RESULT: 0x05}
-DIAGNOSTIC_0x06: {GET_HEALTH: 0x01, GET_FAULTS: 0x02, CLEAR_FAULTS: 0x03, GET_NET_STATS: 0x04, FAULT_EVENT: 0x05}
-SENSORS_0x07: {IMU_DATA: 0x01}
-LIGHTING_0x08: {TURN_ON: 0x01, TURN_OFF: 0x02, GET_STATUS: 0x03, STATUS: 0x04}
-MOTION_0x09: {CMD_VEL: 0x01, SET_LINEAR_VEL: 0x02, SET_ANGULAR_VEL: 0x03, SET_STEERING_ANGLE: 0x04, SET_BRAKE: 0x05}
-PARAMETER_COMMON: {GET: 0xE0, SET: 0xE1, SAVE: 0xE2, RESTORE_DEFAULTS: 0xE3, GET_INFO: 0xE4}
+# Platform Services (0x00..0x03) — Pattern A (command IDs disambiguated by Message Class)
+SYSTEM_0x00: {STATE: 0x01, MODE: 0x02, NODE_INFO: 0x03, HEARTBEAT: 0x04, PING: 0x05, SUBSCRIBE: 0x06, UNSUBSCRIBE: 0x07}
+DIAGNOSTIC_0x01: {FAULTS: 0x01, CLEAR_FAULTS: 0x02, NET_STATS: 0x03, FAULT_EVENT: 0x04}
+CALIBRATION_0x02: {STATUS: 0x01, START: 0x02, ABORT: 0x03, SAVE_RESULT: 0x04, CLEAR_RESULT: 0x05}
+PARAMETERS_0x03: {READ: 0x01, WRITE: 0x02, SAVE: 0x03, RESTORE_DEFAULTS: 0x04}
+# Vehicle Domain Services (0x04..0x0A)
+MOTION_0x04: {CMD_VEL: 0x01, LINEAR_VEL: 0x02, ANGULAR_VEL: 0x03, STEERING_ANGLE: 0x04, BRAKE: 0x05} # DEOS_CLASS_SETPOINT (no response)
+TRACTION_0x05: {STATUS: 0x01, SET_TORQUE_LIMIT: 0x02}
+STEERING_0x06: {STATUS: 0x01}
+BRAKE_0x07: {STATUS: 0x01, SET_PARK: 0x02}
+BMS_0x08: {STATUS: 0x01, CELL_VOLTAGES: 0x02, TEMPERATURES: 0x03, BALANCING: 0x04} # Batched CAN-FD + 5B bitmask
+IMU_0x09: {ALL_DATA: 0x01, ACCEL: 0x02, GYRO: 0x03, MAG: 0x04}
+LIGHTING_0x0A: {STATUS: 0x01, SET_LIGHT: 0x02} # DEOS_LIGHT_HAZARD=0x05 included
 ```
 
-Message classes: `SAFETY=0`, `COMMAND=1`, `STATUS=2`, `EVENT=3`, `REQUEST=4`, `RESPONSE=5`, `CONFIG=6`, `NETWORK=7`. State values: `INIT=0`, `STANDBY=1`, `READY=2`, `ACTIVE=3`, `CALIBRATING=4`, `SAFE=5`, `FAULT=6`, `UNKNOWN=0xFF`.
+Message classes (6 zero-exception classes, CAN-priority ordered): `SETPOINT=0`, `COMMAND=1`, `EVENT=2`, `STATUS=3`, `REQUEST=4`, `RESPONSE=5`. Priorities: `EMERGENCY=0`, `CRITICAL_CONTROL=1`, `CONTROL=2`, `STATUS=3`, `SERVICE=4`, `NETWORK=5`, `LOW=6`, `BACKGROUND=7`. State values: `INIT=0`, `STANDBY=1`, `READY=2`, `ACTIVE=3`, `CALIBRATING=4`, `SAFE=5`, `FAULT=6`, `UNKNOWN=0xFF`. Modes: `MANUAL=0` (boot default), `AUTONOMOUS=1`, `SERVICE=2`, `TEST=3`, `UNKNOWN=0xFF`.
 
 ## CORE_RUNTIME_MODEL
 
@@ -164,18 +154,19 @@ Initialization order for an endpoint:
 deos_init(config)
 -> optional deos_register_local_node(...) before start
 -> deos_set_node_info[_for_node](...)
--> deos_register_handler[_for_node](...)
+-> deos_register_telemetry_handler[_for_node](...) / deos_register_command_handler[_for_node](...) / deos_register_handler[_for_node](...)
 -> transport init (CAN: deos_can_transport_init)
 -> deos_start()
 ```
 
 Rules:
 
-- `deos_init` registers the primary local node and initializes faults (including edge-triggered `ERROR`/`CRITICAL` unicast `DEOS_CMD_DIAG_FAULT_EVENT (0x05, DEOS_CLASS_EVENT)` push to targets registered via `deos_fault_add_event_target()` from `apps/common/include/vehicle/topology.h`, guarded against pre-`deos_start()`, transport TX self-faults, and recursion), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_GET_NET_STATS` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions.
+- `deos_init` registers the primary local node and initializes faults (including edge-triggered `ERROR`/`CRITICAL` unicast `DEOS_CMD_DIAG_FAULT_EVENT (0x04, DEOS_CLASS_EVENT)` push to targets registered via `deos_fault_add_event_target()` from `apps/common/include/vehicle/topology.h`, guarded against pre-`deos_start()`, transport TX self-faults, and recursion), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_NET_STATS (0x03)` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions (periodic AND automatic FNV-1a 32-bit hash-based `ON_CHANGE (period_ms = 0xFFFF)` sampled every 50 ms on any telemetry handler without extra application notify code).
+- Compile-time response enforcement: register `REQUEST`/subscribable telemetry with `deos_register_telemetry_handler[_for_node](svc, cmd, fn, ctx)` (callback fills raw payload and returns `deos_result_t`; core automatically sends `RESPONSE [res, payload]` on `REQUEST` and raw `STATUS` on subscription/ON_CHANGE), register discrete `COMMAND` handlers with `deos_register_command_handler[_for_node](svc, cmd, fn, ctx)` (core automatically sends `RESPONSE [res, optional_body]` on unicast and stays silent on broadcast), and use `deos_register_handler[_for_node](svc, cmd, fn)` for fire-and-forget `SETPOINT`/`STATUS`/`EVENT`/`RESPONSE` handlers.
 - Hosted nodes require `hosted_nodes_enabled=true`; register them before `deos_start`.
 - `deos_send` sends as the primary node. `deos_send_from_node` requires the source to be a registered local node.
-- `deos_send_response` addresses the original source and prepends a one-byte `deos_result_t` to optional response data.
-- Handler identity is `(local node, message class, service, command)`. Match the ICD class, not only service/command.
+- `deos_send_response` addresses the original source and prepends a one-byte `deos_result_t` to optional response data; `deos_send_telemetry` dispatches raw `STATUS` during subscription callbacks or `RESPONSE` on direct `REQUEST`.
+- Handler identity is `(local node, message class, service, command)` in Pattern A; `deos_dispatch.c` routes `REQUEST` to registered telemetry handlers and `COMMAND` to registered command handlers.
 - Transport RX decodes and calls `deos_feed_message` or `deos_feed_frame` with the actual ingress transport.
 - Transport TX callbacks registered with the router must be nonblocking. Queue with `K_NO_WAIT`; physical I/O belongs in a dedicated worker thread. Queue-full is a drop plus fault, never a caller stall.
 - Core uses static allocation. Do not introduce heap allocation in real-time paths.
@@ -240,22 +231,22 @@ Broadcast intent:
 ### main_node
 
 ```yaml
-primary_node: MAIN_STM32_0x03
+primary_node: MAIN_STM32_0x01
 router: true
 hosted_nodes: [IMU_0x13]
 transports: [CAN_FD, UART_LORA, ETH_ROS_BRIDGE, USB_CDC]
 ethernet_ipv4: 192.168.1.10
 state_storage: deos_state (core atomic_t + 7x7 transition matrix + source allowlist)
-mode_storage: ModeManager (atomic_t ICD deos_mode_t, default DEOS_MODE_MANUAL, GET_MODE/SET_MODE handlers)
+mode_storage: ModeManager (atomic_t ICD deos_mode_t, default DEOS_MODE_MANUAL=0x00, DEOS_CMD_SYSTEM_MODE telemetry + command handlers)
 state_authority: MainApp via deos_state callbacks (Latched SAFE/FAULT, mode-gated arming & ROS_BRIDGE limits)
 critical_watchdog_nodes: [BMS_MAIN, BMS_AUX, TRACTION, BRAKE, STEERING]
 ```
 
-Registered application handlers are owned by their respective subsystems: `ModeManager::register_handlers()` (`src/system/`, implementing `IVehicleModeProvider`) owns `DEOS_CMD_SYSTEM_GET_MODE` (`REQUEST`, readable by any valid node) and `DEOS_CMD_SYSTEM_SET_MODE` (`COMMAND`/`REQUEST`, strictly `OPERATOR`-only and allowed only when disarmed/halted in `STANDBY`/`SAFE`/`FAULT`, defaulting to `DEOS_MODE_MANUAL` on boot); `LightingController::register_handlers()` owns `DEOS_SERVICE_LIGHTING` (`TURN_ON`/`TURN_OFF`/`GET_STATUS`, supporting all states including `CALIBRATING`), while `NodeSupervisor::init()` owns `SYSTEM_HEARTBEAT` (`NETWORK`), `SYSTEM_GET_STATE` (`RESPONSE`), and `SYSTEM_SUBSCRIBE` (`RESPONSE`). `GET_STATE` and `SET_STATE` are handled centrally by `deos_state`; core handles PING/PONG, subscriptions, faults, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` exclusively for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Physical E-STOP owners should invoke the dedicated `deos_state_trigger_estop()` / `deos_state_release_estop()` / `deos_state_is_estop_active()` (and `_for_node`) APIs rather than manipulating E-STOP faults directly; releasing E-STOP clears the active hold interlock only, leaving the system in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `SAFE` is strictly operator/E-STOP controlled; software/communication failures escalate only to `FAULT`. `EstopSwitch` (`src/io/`) prefers dedicated devicetree alias `estop` (with dev-board fallback to `sw0` logging a boot warning, and graceful empty `{0}` compile fallback when neither alias exists on a board without a local button), monitors physical E-STOP via GPIO EXTI interrupt (instant `<1 ms` wake of the main supervisor loop), uses atomic `read_fault_logged_` for thread-safe error deduplication, and behaves fail-safe (`is_triggered() == true`) whenever uninitialized or on GPIO read error (`< 0`). `HardwareWatchdog` (`src/system/`) manages the internal STM32 `IWDG` (500 ms timeout), propagates `init()`/`start()` errors upward, and checks boot `hwinfo` reset cause (`DEOS_FAULT_WATCHDOG_RESET`).
+Registered application handlers are owned by their respective subsystems: `ModeManager::register_handlers()` (`src/system/`, implementing `IVehicleModeProvider`) owns `DEOS_CMD_SYSTEM_MODE` (`REQUEST` telemetry readable by any valid node + `COMMAND` strictly `OPERATOR`-only when disarmed/halted in `STANDBY`/`SAFE`/`FAULT`, defaulting to `DEOS_MODE_MANUAL` on boot); `LightingController::register_handlers()` owns `DEOS_SERVICE_LIGHTING (0x0A)` (`DEOS_CMD_LIGHTING_STATUS` telemetry + `DEOS_CMD_LIGHTING_SET_LIGHT` command supporting `DEOS_LIGHT_HAZARD = 0x05` and all states including `CALIBRATING`), while `NodeSupervisor::init()` owns `SYSTEM_HEARTBEAT` (`STATUS`), `SYSTEM_STATE` (`RESPONSE`), and `SYSTEM_SUBSCRIBE` (`RESPONSE`). `DEOS_CMD_SYSTEM_STATE` (`REQUEST`/`COMMAND`) is handled centrally by `deos_state`; core handles `PING` (`REQUEST -> RESPONSE [res, 4B ping_id]`), subscriptions (`SUBSCRIBE`/`UNSUBSCRIBE` + auto FNV-1a `ON_CHANGE`), faults (`FAULTS`/`CLEAR_FAULTS`/`FAULT_EVENT`), `NET_STATS`, calibration commands, and state transitions automatically. `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` automatically transitions the node to `FAULT` (`SAFE` exclusively for `DEOS_FAULT_ESTOP_TRIGGERED`) and broadcasts `GLOBAL_BROADCAST` once per emergency transition. Physical E-STOP owners should invoke the dedicated `deos_state_trigger_estop()` / `deos_state_release_estop()` / `deos_state_is_estop_active()` (and `_for_node`) APIs rather than manipulating E-STOP faults directly; releasing E-STOP clears the active hold interlock only, leaving the system in latched `SAFE` until an operator sends `SET_STATE(STANDBY)`. `SAFE` is strictly operator/E-STOP controlled; software/communication failures escalate only to `FAULT`. `EstopSwitch` (`src/io/`) prefers dedicated devicetree alias `estop` (with dev-board fallback to `sw0` logging a boot warning, and graceful empty `{0}` compile fallback when neither alias exists on a board without a local button), monitors physical E-STOP via GPIO EXTI interrupt (instant `<1 ms` wake of the main supervisor loop), uses atomic `read_fault_logged_` for thread-safe error deduplication, and behaves fail-safe (`is_triggered() == true`) whenever uninitialized or on GPIO read error (`< 0`). `HardwareWatchdog` (`src/system/`) manages the internal STM32 `IWDG` (500 ms timeout), propagates `init()`/`start()` errors upward, and checks boot `hwinfo` reset cause (`DEOS_FAULT_WATCHDOG_RESET`).
 
 `MainApp`'s own boot transition (`INIT -> STANDBY`) is local-only (not broadcast) so endpoints in `INIT` complete their own hardware self-tests undisturbed. `MainApp` keeps all subsystem instances (`ModeManager`, `NodeSupervisor`, `LightingController`, `EstopCoordinator`, `HardwareWatchdog`, `CalibrationManager`, `TransportManager`) private behind intent-revealing methods (`get_mode()`, `is_estop_triggered()`, `are_all_critical_nodes_ready()`, `is_autonomy_link_alive()`). `EstopCoordinator` (`src/system/`, implementing `IEstopStatus`) unifies local physical `EstopSwitch` (when `AppConfig::kMainHasLocalEstop` is true) and remote physical E-STOP owner ECUs (`AppConfig::kEstopOwnerNodes[]`, compile-time asserted to be in `kCriticalEcuProfiles[]` and authorized via `deos_state_allow_safe_source()`): when a remote E-STOP owner reports `SAFE`, `EcuSession`/`NodeSupervisor` escalate `MAIN_STM32` to `SAFE` (never overriding the owner out of `SAFE`), and `EstopCoordinator::reassert_remote_safe_on_can()` emits a defense-in-depth `CAN_BROADCAST SET_STATE(SAFE)` as `MAIN_STM32` so all CAN ECUs enter `SAFE` immediately. `TransportManager` owns the routing policy and performs two-phase transport startup (registering Ethernet and LoRa TX callbacks before CAN-FD starts, then launching worker threads after `deos_start()`). `NodeSupervisor` (decoupled from `MainApp`, using `deos_state` directly) manages each critical node via an encapsulated `EcuSession` state machine (`DISCOVERING`, `SUBSCRIBING`, `SUBSCRIBED`, `RECOVERING`) under a mutex with lock-free deferred TX: in `STANDBY`, unsubscribed nodes are probed via `GET_STATE` every 500 ms/node (staggered); `SUBSCRIBE(HEARTBEAT)` is requested only once a node reports `STANDBY` (or immediately upon an unsolicited `STANDBY` heartbeat); `SUBSCRIBED` requires an explicit `SUBSCRIBE RESPONSE (DEOS_RESULT_SUCCESS)` ACK. `MainApp::validate_state_transition` rejects `STANDBY -> READY` when in `DEOS_MODE_SERVICE`, when `EstopCoordinator` is active/faulted, when STM32 `IWDG` is inactive (`hw_watchdog_.is_active()`), or when any of the 5 critical CAN ECUs is not `SUBSCRIBED` with fresh heartbeats in `STANDBY` (vehicle hardware arming does not require RPi online yet, allowing the operator to arm `READY` while RPi boots); `READY -> ACTIVE` in `DEOS_MODE_AUTONOMOUS` requires live `ROS_BRIDGE` link (`node_supervisor_.is_autonomy_link_alive()`). If a `SUBSCRIBED` node misses its per-ECU heartbeat deadline, `NodeSupervisor` enters that ECU's `RECOVERING` window with 150 ms `GET_STATE` probes to self-recover (re-subscribing at that ECU's configured interval and multi-hop aligning state if healthy); if recovery fails, it raises `DEOS_FAULT_COMMUNICATION_TIMEOUT (CRITICAL)`, transitioning all nodes to `FAULT` until an operator clears faults and sets `STANDBY`. Per-ECU heartbeat/watchdog/recovery profiles and all tunable operational timings/Ethernet endpoints live centrally in `apps/main_node/src/AppConfig.hpp` (`namespace AppConfig`, single source `kCriticalEcuProfiles[]`: motion actuators `TRACTION`/`BRAKE`/`STEERING` at 200 ms HB / 650 ms WD / 500 ms recovery [1150 ms total]; power nodes `BMS_MAIN`/`BMS_AUX` at 450 ms HB / 1400 ms WD / 600 ms recovery [2000 ms total]). Autonomy (`ROS_BRIDGE`) link supervision is encapsulated in `AutonomyLinkMonitor` (`src/network/`, injected with `const IVehicleModeProvider &`): liveness is refreshed content-agnostically by any wire-valid, anti-spoofed frame on `ETH_ROS_BRIDGE` OR any `SYSTEM_HEARTBEAT` from `ROS_BRIDGE`; in `DEOS_MODE_AUTONOMOUS` + `DEOS_STATE_ACTIVE`, enforces `kAutonomyActiveTimeoutMs = 500 ms` (with clean `READY -> ACTIVE` grace window capped at `kAutonomyReadyTimeoutMs = 1500 ms`), raising `DEOS_FAULT_AUTONOMY_TIMEOUT (CRITICAL)` -> `FAULT` on silence; in `DEOS_MODE_MANUAL` (outside `INIT`/`SAFE`/`FAULT`), raises non-critical `DEOS_FAULT_AUTONOMY_TIMEOUT (ERROR)` if silent >1500 ms without stopping manual driving and marks it `INACTIVE` when RPi returns (never overwriting an active `CRITICAL` fault). Any node reporting `FAULT` also escalates `MAIN_STM32` to `FAULT` (and remote CAN ECU `SET_STATE(FAULT)` transitions also record `DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION (ERROR)` on `MAIN_STM32`). Exterior lighting shared state (`LightingController`) is mutex-protected with GPIO output dirty-checking. `main_node` builds with `CONFIG_SPEED_OPTIMIZATIONS=y` (`-O2`) and `CONFIG_NET_TCP=n`.
 
-The hosted IMU (`ImuSensor`, decoupled from hardware via `IImuDriver` and backed by `Gy85Driver` over Devicetree alias `imu-i2c` -> `&i2c1` PB8/PB9 at 100 kHz with `CONFIG_I2C_TRANSFER_TIMEOUT_MS=50` — `CONFIG_I2C_STM32_BUS_RECOVERY` intentionally disabled due to upstream Zephyr 4.4 `bus_mutex` self-deadlock — for GY-85 ADXL345 `0x53` + ITG3205 `0x68` + HMC5883L `0x1E` / QMC5883L `0x0D` fallback, with board-overlay interrupt/DRDY aliases `imu-accel-int1` D5/PE11, `imu-gyro-int1` D6/PE9, `imu-mag-drdy` D7/PG12 reserved for future EXTI use; mutex-protected I2C & `active_cal_` with periodic peripheral re-init recovery) loads NVS-persisted static biases, probes/configures GY-85 hardware, transitions `DEOS_NODE_IMU` `INIT -> STANDBY` upon hardware readiness (leaving `DEOS_NODE_IMU` in `INIT` with non-critical `DEOS_FAULT_COMMUNICATION_TIMEOUT (ERROR)` if hardware is absent, auto-recovering to `STANDBY` when reads succeed), registers a SENSORS/IMU_DATA REQUEST handler (returning scaled, bias-compensated, int16-clamped telemetry or failing without sending zeros on I2C error), and registers `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` (3-axis gyro motion guard) via `deos_cal`. `CalibrationManager` (decoupled from `MainApp` and GPIO via `const IEstopStatus &`, mutex-protected RX/main state) orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with local/remote E-STOP abort protection; `MainApp::validate_state_transition` rejects arming/calibration while E-STOP is active.
+The hosted IMU (`ImuSensor`, decoupled from hardware via `IImuDriver` and backed by `Gy85Driver` over Devicetree alias `imu-i2c` -> `&i2c1` PB8/PB9 at 100 kHz with `CONFIG_I2C_TRANSFER_TIMEOUT_MS=50` — `CONFIG_I2C_STM32_BUS_RECOVERY` intentionally disabled due to upstream Zephyr 4.4 `bus_mutex` self-deadlock — for GY-85 ADXL345 `0x53` + ITG3205 `0x68` + HMC5883L `0x1E` / QMC5883L `0x0D` fallback, with board-overlay interrupt/DRDY aliases `imu-accel-int1` D5/PE11, `imu-gyro-int1` D6/PE9, `imu-mag-drdy` D7/PG12 reserved for future EXTI use; mutex-protected I2C & `active_cal_` with periodic peripheral re-init recovery) loads NVS-persisted static biases, probes/configures GY-85 hardware, transitions `DEOS_NODE_IMU` `INIT -> STANDBY` upon hardware readiness (leaving `DEOS_NODE_IMU` in `INIT` with non-critical `DEOS_FAULT_COMMUNICATION_TIMEOUT (ERROR)` if hardware is absent, auto-recovering to `STANDBY` when reads succeed), registers independent `DEOS_SERVICE_IMU (0x09)` telemetry handlers (`ALL_DATA` 18 B `deos_imu_all_payload`, `ACCEL` 6 B, `GYRO` 6 B, `MAG` 6 B `deos_imu_vec3_payload` — returning scaled, bias-compensated, int16-clamped telemetry or failing without sending zeros on I2C error), and registers `DEOS_CAL_ROUTINE_IMU_STATIC_BIAS` (3-axis gyro motion guard) via `deos_cal`. `CalibrationManager` (decoupled from `MainApp` and GPIO via `const IEstopStatus &`, mutex-protected RX/main state) orchestrates `DEOS_CAL_ROUTINE_ALL_AUTO` under global `DEOS_STATE_CALIBRATING` with local/remote E-STOP abort protection; `MainApp::validate_state_transition` rejects arming/calibration while E-STOP is active.
 
 ### traction
 
@@ -264,25 +255,25 @@ node: TRACTION_0x10
 router: false
 transport: CAN_FD
 board_reference: nucleo_h563zi
-handlers: [SYSTEM_PING, SYSTEM_HEARTBEAT, SYSTEM_SET_STATE, SYSTEM_GET_STATE, MOTION_CMD_VEL, MOTION_SET_LINEAR_VEL, TRACTION_SET_TORQUE_LIMIT, TRACTION_GET_STATUS, LIGHTING_STATUS]
+handlers: [MOTION_CMD_VEL (SETPOINT), MOTION_LINEAR_VEL (SETPOINT), TRACTION_SET_TORQUE_LIMIT (COMMAND), TRACTION_STATUS (telemetry), LIGHTING_STATUS (STATUS)]
 ```
 
-`apps/traction/src/main.c` is the best current C endpoint template. It models state, signed target speed (`int16_t` @ `0.001 m/s`, negative = reverse) & yaw/acceleration inputs via `DEOS_SERVICE_MOTION (0x09)`, torque limit, simulated signed telemetry (`deos_traction_status_payload`), broadcast-safe command validation, responses, CAN startup, state LEDs, `CALIBRATING` drive interlock, one-shot `deos_send_heartbeat(DEOS_STATE_STANDBY)` boot announcement after local `INIT -> STANDBY`, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
+`apps/traction/src/main.c` is the best current C endpoint template. It models state, signed target speed (`int16_t` @ `0.001 m/s`, negative = reverse) & yaw/acceleration inputs via `DEOS_SERVICE_MOTION (0x04)` (`DEOS_CLASS_SETPOINT`), torque limit (`deos_register_command_handler`), simulated signed 10 B telemetry (`deos_traction_status_payload` via `deos_register_telemetry_handler`), broadcast-safe command validation, CAN startup, state LEDs, `CALIBRATING` drive interlock, one-shot `deos_send_heartbeat(DEOS_STATE_STANDBY)` boot announcement after local `INIT -> STANDBY`, and `DEOS_CAL_ROUTINE_TRACTION_THROTTLE_ZERO` with Zephyr NVS persistence (`deos_storage`).
 
 ### bms_gateway
 
 ```yaml
-primary_node: BMS_GATEWAY_0x30
+primary_node: BMS_GATEWAY_0x22
 hosted_nodes: [BMS_MAIN_0x20, BMS_AUX_0x21]
 router: false
 transport: CAN_FD (fdcan1)
 external_bus: Daly Classic CAN 29-bit (fdcan2, 250 kbps) — cmds 0x90, 0x92, 0x95, 0x96, 0x98, 0x4D, 0x4F
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 language: C++17
-handlers: [BMS_GET_STATUS, BMS_GET_CELL_VOLTAGES, BMS_GET_TEMPERATURES, BMS_GET_BALANCING]
+handlers: [BMS_STATUS, BMS_CELL_VOLTAGES, BMS_TEMPERATURES, BMS_BALANCING] # all via deos_register_telemetry_handler_for_node
 ```
 
-Modular C++17 OOP gateway (`BmsGateway`, `BmsDevice`, `DalyParser`, `HardwareWatchdog`). Uses two-phase startup (`init()` before `deos_start()`, `start()` after `deos_can_transport_init()` + `deos_start()`) and `deos_send_from_node` with explicit little-endian wire packing (`deos_put_u16_le`/`deos_put_i16_le`) for each hosted BMS (`BMS_MAIN` 20S / `BMS_AUX` 7S). `BmsDevice` guards state under `k_mutex` while deferring all DEOS TX/fault/state calls outside the lock, enforces a 3 s boot grace period before `DEOS_FAULT_BMS_COMM_LOST`, raises edge-triggered Daly `0x98` faults (with automatic re-assertion if `CLEAR_FAULTS` clears a still-active physical fault/disconnect), and registers per-node `on_validate` state guards blocking `STANDBY`/`READY`/`ACTIVE` while the backing Daly BMS is offline or in a critical alarm. Dedicated 2048 B threads handle Daly RX, Daly polling, and 100 ms-paced list responses (`CELL_VOLTAGE`, `TEMPERATURE`, `BALANCING` with `0x00` end-of-list sentinel); `CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048` and non-blocking (`K_NO_WAIT`) on-demand Daly requests protect `can_rx`/`sysworkq` heartbeat timing. Monitors CAN Bus-Off via ISR-safe atomic flags (`DEOS_FAULT_GW_FD_BUS_OFF` / `DEOS_FAULT_GW_CAN_BUS_OFF`) and feeds STM32 IWDG (`500 ms`, gracefully degrades on boards without `watchdog0` alias).
+Modular C++17 OOP gateway (`BmsGateway`, `BmsDevice`, `DalyParser`, `HardwareWatchdog`). Uses two-phase startup (`init()` before `deos_start()`, `start()` after `deos_can_transport_init()` + `deos_start()`) and compile-time `deos_register_telemetry_handler_for_node()` with explicit little-endian wire packing (`deos_put_u16_le`/`deos_put_i16_le`/`deos_put_u32_le`) for each hosted BMS (`BMS_MAIN` 20S / `BMS_AUX` 7S). In v2.0, cell voltages (`2 + 2K` B, up to `DEOS_BMS_MAX_BATCH_ITEMS = 28`), temperatures (`2 + 2K` B), and balancing (`5 B` `[cell_count, u32 balancing_mask]`) are each returned atomically in a single CAN-FD frame (eliminating the legacy `list_sender_thread` and `list_job_q_`, and enabling native periodic + `ON_CHANGE` subscriptions on all 4 BMS commands). `BmsDevice` guards state under `k_mutex` while deferring all DEOS TX/fault/state calls outside the lock, enforces a 3 s boot grace period before `DEOS_FAULT_GW_*_COMM_LOST`, raises edge-triggered Daly `0x98` faults (with automatic re-assertion if `CLEAR_FAULTS` clears a still-active physical fault/disconnect), and registers per-node `on_validate` state guards blocking `STANDBY`/`READY`/`ACTIVE` while the backing Daly BMS is offline or in a critical alarm. Dedicated 2048 B threads handle Daly RX and Daly polling; `CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048` and non-blocking (`K_NO_WAIT`) on-demand Daly requests protect `can_rx`/`sysworkq` heartbeat timing. Monitors CAN Bus-Off via ISR-safe atomic flags (`DEOS_FAULT_GW_FD_BUS_OFF` / `DEOS_FAULT_GW_CAN_BUS_OFF`) and feeds STM32 IWDG (`500 ms`, gracefully degrades on boards without `watchdog0` alias).
 
 ### diagnosis_control_node
 
@@ -306,10 +297,10 @@ mode: active CAN-FD diagnostic node + bidirectional CAN-FD <-> User USB CDC ACM 
 transport: direct Zephyr CAN API + deos_can_codec + USB CDC ACM (ring_buf, no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 active_subscriptions: "none (host/UI-driven; node only forwards host SUBSCRIBE requests)"
-fault_queries: "On-command DIAGNOSTIC/GET_FAULTS (0x02): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
+fault_queries: "On-command DIAGNOSTIC (0x01) / FAULTS (0x01): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
 ```
 
-Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. Does not initiate any automatic subscriptions on boot (subscriptions are opened solely by the host/UI). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x06)` / `GET_FAULTS (0x02)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `GET_FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `GET_FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU_DATA` telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. Does not initiate any automatic subscriptions on boot (subscriptions are opened solely by the host/UI). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x01)` / `FAULTS (0x01)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU` (`ALL_DATA`/`ACCEL`/`GYRO`/`MAG`) telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
 
 ### steering
 
@@ -326,7 +317,7 @@ app: src/app/{SteeringParamStore.cpp,SteeringApp.cpp} + src/main.cpp (compositio
 sensors: TIM1 QDEC (PE9/PE11, ZYT52 encoder) + Hall zero GPIO with EXTI rising-edge latch (PE14)
 watchdog: STM32 IWDG (500 ms) + hwinfo boot reset-cause fault reporting
 calibration: DEOS_CAL_ROUTINE_STEERING_ZERO_CENTER (RAM-only debounced/stationary Hall homing, DRY_RUN-safe; mechanical + PID/safety params in NVS key 0x0220 schema v2 with v1 migration)
-handlers: [MOTION_CMD_VEL, MOTION_SET_ANGULAR_VEL, MOTION_SET_STEERING_ANGLE, STEERING_SET_MODE, STEERING_GET_STATUS, GET_PARAMETER, SET_PARAMETER, SAVE_PARAMETERS, RESTORE_DEFAULTS]
+handlers: [MOTION_CMD_VEL (SETPOINT), MOTION_ANGULAR_VEL (SETPOINT), MOTION_STEERING_ANGLE (SETPOINT), STEERING_STATUS (telemetry), PARAM_READ (telemetry), PARAM_WRITE/SAVE/RESTORE_DEFAULTS (command)]
 ```
 
 Modular C++17 SOLID architecture isolating all Devicetree/Zephyr hardware bindings inside `src/hal/stm32/` behind narrow interfaces in `src/hal/`; `src/main.cpp` statically wires concrete drivers into hardware-independent `SteeringPositionEstimator`, `SteeringController`, `SteeringParamStore`, and `SteeringApp`. Every 10 ms `SteeringApp::run()` feeds STM32 `IWDG` (`Stm32Watchdog`, 500 ms), polls the mutex-protected encoder/Hall estimator (with EXTI rising-edge latching so sub-10 ms Hall passes are never missed), and drives `SteeringController::control_tick()` (simple ±20% deadband bench-test placeholder awaiting custom control law, software endstop clamping, strict `DEOS_STATE_ACTIVE` + `homed` actuation interlock, bounded `ACTIVE` command-timeout watchdog [`50..5000 ms`, default `500 ms`], and latching overcurrent cutoff). Escalates `CRITICAL` faults (`-> DEOS_STATE_FAULT` + `GLOBAL_BROADCAST`) on CAN Bus-Off, `ACTIVE` command timeout, overcurrent, active-state runtime sensor read failure, and unconfigured arming attempts, cutting motor output immediately on every non-`ACTIVE` state. Uses `deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING)` from `vehicle/safety_config.h` and holds the node in `DEOS_STATE_INIT` until encoder, Hall, motor driver, IWDG, and GCS mechanical constants (`encoder_cpr`, `gearbox_ratio`, `ratio_weight`) are all valid (preventing `main_node` arming while unconfigured, and auto-promoting `INIT -> STANDBY` + boot heartbeat as soon as GCS configures valid parameters). `SteeringParamStore` enforces broadcast guards and `OPERATOR`-only ACL on CAN-FD parameter writes, rejects hardware CPR mismatches in `SET_PARAMETER`, validates exact payload sizes and safe parameter ranges, and offloads NVS Flash writes/deletes (`0x0220`, schema v2 persisting mechanical + PID/endstop/current/timeout config with schema v1 backward migration) to `k_work` so `can_rx` never blocks; incremental `zero_offset_counts` remains strictly session-local in RAM. Once initially homed via `STEERING_ZERO_CENTER`, runtime rising Hall passes within ±10.00 deg (`kZeroToleranceCdeg = 1000`) recalibrate RAM zero drift and synchronize `deos_cal` `valid_mask`.
@@ -347,7 +338,7 @@ For a new CAN endpoint under `apps/<node>` (see also human checklist in `apps/co
 4. Include `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`, `<vehicle/topology.h>`, and Zephyr `<zephyr/logging/log.h>`. Never `printf`.
 5. Configure `deos_config` with the exact node ID (`router_enabled=false`, `hosted_nodes_enabled` as needed) and initialize hardware/IWDG before `deos_init`.
 6. Register any hosted nodes (`deos_register_local_node`) **before** `deos_can_transport_init()` and `deos_start()` so CAN-FD hardware RX filters are installed for every local node.
-7. **Mandatory `GET_NODE_INFO` (`SYSTEM=0x00`, `REQUEST=0x04`, `Cmd=0x06`, unicast 0 B -> 20 B `deos_node_info_payload` `RESPONSE=0x05`)**: every primary, hosted, and external node must handle it; on `deos_core` nodes, explicitly call `deos_set_node_info[_for_node]()` with accurate `hw_type`, firmware version, `git_hash`, and `supported_services` bitmask (do not leave defaults).
+7. **Mandatory `NODE_INFO` (`SYSTEM=0x00`, `REQUEST=0x04`, `Cmd=0x03`, unicast 0 B -> 20 B `deos_node_info_payload` `RESPONSE=0x05`)**: every primary, hosted, and external node must handle it; on `deos_core` nodes, explicitly call `deos_set_node_info[_for_node]()` with accurate `hw_type`, firmware version, `git_hash`, and `supported_services` bitmask (do not leave defaults).
 8. Configure state authorization and event topology from the vehicle SSOT via `deos_vehicle_configure_endpoint_state_sources(<node>)` (or `deos_vehicle_configure_all_endpoint_state_sources()` for multi-node boards) plus `deos_vehicle_configure_topology()` — never hand-roll partial allowlists omitting `GROUND_CONTROL`/`DIAG_TOOL` (causes `SAFE -> STANDBY` deadlock if the node hosts E-STOP).
 9. Register `deos_state_set_callbacks()`: cut actuator outputs immediately on `SAFE`/`FAULT`/`STANDBY`/`CALIBRATING`, and enforce actuation state gating + command-timeout watchdog in `ACTIVE`.
 10. If the node hosts a physical E-STOP button, add it to `DEOS_VEHICLE_ESTOP_OWNERS` in `apps/common/include/vehicle/safety_config.h`, use fail-safe GPIO reading (`< 0 -> triggered`), and call `deos_state_trigger_estop()` / `deos_state_release_estop()` (never auto-exit latched `SAFE` on release). All software/hardware errors escalate to `FAULT` (never `SAFE`).

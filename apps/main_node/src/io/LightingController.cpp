@@ -1,6 +1,7 @@
 #include "LightingController.hpp"
 
 #include <errno.h>
+#include <string.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_DECLARE(main_node_app);
@@ -38,54 +39,63 @@ int LightingController::init() {
 }
 
 void LightingController::register_handlers() {
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_LIGHTING,
-                          DEOS_CMD_LIGHTING_TURN_ON, command_rx_cb, this);
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_LIGHTING,
-                          DEOS_CMD_LIGHTING_TURN_OFF, command_rx_cb, this);
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_LIGHTING,
-                          DEOS_CMD_LIGHTING_GET_STATUS, get_status_rx_cb, this);
+    deos_register_telemetry_handler(DEOS_SERVICE_LIGHTING, DEOS_CMD_LIGHTING_STATUS,
+                                    status_cb, this);
+    deos_register_command_handler(DEOS_SERVICE_LIGHTING, DEOS_CMD_LIGHTING_SET_LIGHT,
+                                  set_light_cb, this);
 }
 
-int LightingController::command_rx_cb(const deos_message_t *msg, void *user_data) {
+deos_result_t LightingController::set_light_cb(const deos_message_t *cmd,
+                                               uint8_t *out_resp_buf,
+                                               uint8_t *out_resp_len,
+                                               void *user_data) {
     auto *self = static_cast<LightingController *>(user_data);
-    if (self && msg) {
-        self->on_command(msg);
-    }
-    return 0;
+    return (self && cmd) ? self->on_set_light(cmd, out_resp_buf, out_resp_len)
+                         : DEOS_RESULT_INTERNAL_ERROR;
 }
 
-int LightingController::get_status_rx_cb(const deos_message_t *msg, void *user_data) {
-    auto *self = static_cast<LightingController *>(user_data);
-    if (self && msg) {
-        self->on_get_status(msg);
-    }
-    return 0;
+deos_result_t LightingController::status_cb(const deos_message_t *req,
+                                            uint8_t *out_buf,
+                                            uint8_t *out_len,
+                                            void *user_data) {
+    ARG_UNUSED(req);
+    const auto *self = static_cast<const LightingController *>(user_data);
+    return self ? self->on_status(out_buf, out_len) : DEOS_RESULT_INTERNAL_ERROR;
 }
 
-void LightingController::on_command(const deos_message_t *msg) {
-    if (msg->payload_len >= 1U) {
-        const uint8_t light_id = msg->payload[0];
-        const bool turn_on = (msg->command == DEOS_CMD_LIGHTING_TURN_ON);
-
-        LOG_INF("Lighting Cmd RX from %s (0x%02X): Light ID 0x%02X -> %s",
-                deos_node_name(msg->source), msg->source, light_id, turn_on ? "ON" : "OFF");
-
-        const int ret = set_light(light_id, turn_on);
-        if (ret == 0) {
-            struct deos_lighting_status_payload status = get_status();
-            deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
-        } else {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
-        }
-    } else {
-        LOG_WRN("Invalid LIGHTING command payload length: %u", msg->payload_len);
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
+deos_result_t LightingController::on_set_light(const deos_message_t *cmd,
+                                               uint8_t *out_resp_buf,
+                                               uint8_t *out_resp_len) {
+    if (cmd->payload_len != sizeof(struct deos_lighting_set_payload)) {
+        LOG_WRN("Invalid LIGHTING SET_LIGHT payload length: %u", cmd->payload_len);
+        return DEOS_RESULT_INVALID_PARAMETER;
     }
-}
 
-void LightingController::on_get_status(const deos_message_t *msg) const {
+    const auto *pl = reinterpret_cast<const struct deos_lighting_set_payload *>(cmd->payload);
+    if (pl->state > 1U) {
+        LOG_WRN("Invalid LIGHTING state value: %u", pl->state);
+        return DEOS_RESULT_OUT_OF_RANGE;
+    }
+
+    const bool turn_on = (pl->state != 0U);
+    LOG_INF("Lighting SET_LIGHT RX from %s (0x%02X): Light ID 0x%02X -> %s",
+            deos_node_name(cmd->source), cmd->source, pl->light_id, turn_on ? "ON" : "OFF");
+
+    if (set_light(pl->light_id, turn_on) != 0) {
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
     struct deos_lighting_status_payload status = get_status();
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
+    memcpy(out_resp_buf, &status, sizeof(status));
+    *out_resp_len = static_cast<uint8_t>(sizeof(status));
+    return DEOS_RESULT_SUCCESS;
+}
+
+deos_result_t LightingController::on_status(uint8_t *out_buf, uint8_t *out_len) const {
+    struct deos_lighting_status_payload status = get_status();
+    memcpy(out_buf, &status, sizeof(status));
+    *out_len = static_cast<uint8_t>(sizeof(status));
+    return DEOS_RESULT_SUCCESS;
 }
 
 void LightingController::update(deos_state_t current_state, uint32_t ms_counter) {
@@ -178,11 +188,15 @@ int LightingController::set_light(uint8_t light_id, bool turn_on) {
     case DEOS_LIGHT_TURN_RIGHT:
         req_turn_right_ = turn_on;
         break;
+    case DEOS_LIGHT_HAZARD:
+        req_hazard_ = turn_on;
+        break;
     case DEOS_LIGHT_ALL:
         req_headlight_ = turn_on;
         req_brake_ = turn_on;
         req_turn_left_ = turn_on;
         req_turn_right_ = turn_on;
+        req_hazard_ = turn_on;
         break;
     default:
         ret = -EINVAL;

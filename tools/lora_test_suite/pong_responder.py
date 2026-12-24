@@ -14,11 +14,12 @@ LORA_MAGIC_2 = 0x55
 LORA_FLAG_NONE = 0x00
 LORA_FLAG_IS_ACK = 0x02
 
+DEOS_PROTOCOL_VERSION = 0x20
 DEOS_PRIO_NETWORK = 5
-DEOS_CLASS_NETWORK = 0x07
+DEOS_CLASS_REQUEST = 0x04
+DEOS_CLASS_RESPONSE = 0x05
 DEOS_SERVICE_SYSTEM = 0x00
-DEOS_CMD_SYSTEM_PING = 0x08
-DEOS_CMD_SYSTEM_PONG = 0x09
+DEOS_CMD_SYSTEM_PING = 0x05
 DEOS_NODE_GROUND_CONTROL = 0x02
 
 def crc16_ccitt(crc, data):
@@ -57,14 +58,14 @@ class PongResponder:
         self.ser.flush()
 
     def send_pong(self, dest_node, ping_id):
-        payload = struct.pack('<I', ping_id) # 4 bytes ping id
+        payload = struct.pack('<BI', 0x00, ping_id) # 5 bytes: [SUCCESS, ping_id]
         header = struct.pack('<BBBBBBBBB',
-            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_NETWORK, 0x11,
-            DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PONG,
+            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_NETWORK, DEOS_PROTOCOL_VERSION,
+            DEOS_CLASS_RESPONSE, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PING,
             self.seq, len(payload)
         )
         self.seq = (self.seq + 1) & 0xFF
-        tprint(f"[TX] PONG gonderiliyor -> Hedef: 0x{dest_node:02X}, Ping ID: {ping_id}")
+        tprint(f"[TX] PING RESPONSE gonderiliyor -> Hedef: 0x{dest_node:02X}, Ping ID: {ping_id}")
         self.send_lora_frame(LORA_FLAG_NONE, header + payload)
 
     def rx_thread(self):
@@ -119,7 +120,7 @@ class PongResponder:
         dest, src, prio, ver, msg_class, service, cmd, seq, payload_len = struct.unpack('<BBBBBBBBB', payload[:9])
         msg_payload = payload[9:9+payload_len]
         
-        if msg_class == DEOS_CLASS_NETWORK and cmd == DEOS_CMD_SYSTEM_PING:
+        if msg_class == DEOS_CLASS_REQUEST and service == DEOS_SERVICE_SYSTEM and cmd == DEOS_CMD_SYSTEM_PING:
             if len(msg_payload) == 4:
                 recv_ping_id = struct.unpack('<I', msg_payload)[0]
                 tprint(f"[RX] PING alindi <- Kaynak: 0x{src:02X}, Ping ID: {recv_ping_id}")

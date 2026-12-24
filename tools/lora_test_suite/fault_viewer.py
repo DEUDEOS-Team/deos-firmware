@@ -9,22 +9,25 @@ def tprint(*args, **kwargs):
     msg = " ".join(map(str, args))
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] {msg}", **kwargs)
 
-# DEOS Node IDs
+# DEOS Protocol v2.0 (0x20) Constants
+DEOS_PROTOCOL_VERSION = 0x20
+DEOS_NODE_MAIN_STM32 = 0x01
 DEOS_NODE_GROUND_CONTROL = 0x02
-DEOS_NODE_MAIN_STM32 = 0x03
 
 # DEOS Message Priorities
 DEOS_PRIO_CONTROL = 2
 
 # DEOS Message Classes
+DEOS_CLASS_EVENT = 0x02
 DEOS_CLASS_REQUEST = 0x04
 DEOS_CLASS_RESPONSE = 0x05
 
 # DEOS Services
-DEOS_SERVICE_DIAGNOSTIC = 0x06
+DEOS_SERVICE_DIAGNOSTIC = 0x01
 
 # DEOS DIAGNOSTIC Commands
-DEOS_CMD_DIAG_GET_FAULTS = 0x02
+DEOS_CMD_DIAG_FAULTS = 0x01
+DEOS_CMD_DIAG_FAULT_EVENT = 0x04
 
 FAULT_SEVERITY = {
     1: "INFO",
@@ -95,8 +98,8 @@ class DeosFaultViewer:
 
     def get_faults(self, dest_node):
         header = struct.pack('<BBBBBBBBB',
-            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_CONTROL, 0x11,
-            DEOS_CLASS_REQUEST, DEOS_SERVICE_DIAGNOSTIC, DEOS_CMD_DIAG_GET_FAULTS,
+            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_CONTROL, DEOS_PROTOCOL_VERSION,
+            DEOS_CLASS_REQUEST, DEOS_SERVICE_DIAGNOSTIC, DEOS_CMD_DIAG_FAULTS,
             self.seq, 0
         )
         self.seq = (self.seq + 1) & 0xFF
@@ -159,7 +162,7 @@ class DeosFaultViewer:
         msg_payload = payload[9:9+payload_len]
         
         if service == DEOS_SERVICE_DIAGNOSTIC:
-            if msg_class == DEOS_CLASS_RESPONSE and cmd == DEOS_CMD_DIAG_GET_FAULTS:
+            if (msg_class == DEOS_CLASS_RESPONSE and cmd == DEOS_CMD_DIAG_FAULTS) or (msg_class == DEOS_CLASS_EVENT and cmd == DEOS_CMD_DIAG_FAULT_EVENT):
                 if len(msg_payload) >= 10:
                     fault_id, severity, f_state, count, time_ms = struct.unpack('<HBBHI', msg_payload[:10])
                     

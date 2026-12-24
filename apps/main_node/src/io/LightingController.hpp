@@ -36,11 +36,19 @@ public:
     struct deos_lighting_status_payload get_status() const;
 
 private:
-    static int command_rx_cb(const deos_message_t *msg, void *user_data);
-    static int get_status_rx_cb(const deos_message_t *msg, void *user_data);
+    static deos_result_t set_light_cb(const deos_message_t *cmd,
+                                      uint8_t *out_resp_buf,
+                                      uint8_t *out_resp_len,
+                                      void *user_data);
+    static deos_result_t status_cb(const deos_message_t *req,
+                                   uint8_t *out_buf,
+                                   uint8_t *out_len,
+                                   void *user_data);
 
-    void on_command(const deos_message_t *msg);
-    void on_get_status(const deos_message_t *msg) const;
+    deos_result_t on_set_light(const deos_message_t *cmd,
+                               uint8_t *out_resp_buf,
+                               uint8_t *out_resp_len);
+    deos_result_t on_status(uint8_t *out_buf, uint8_t *out_len) const;
 
     struct gpio_dt_spec right_signal_out_; /* led0 proxy (Right signal) */
     struct gpio_dt_spec left_signal_out_;  /* led1 proxy (Left signal) */

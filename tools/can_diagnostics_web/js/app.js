@@ -715,14 +715,14 @@ async function refreshFaultsForNode(targetNode = Number(els.faultNodeSelect.valu
   try {
     await sendDeosFrame({
       destination: targetNode,
-      service: 0x06, // DIAGNOSTIC
-      command: 0x02, // GET_FAULTS
+      service: 0x01, // DIAGNOSTIC
+      command: 0x01, // FAULTS
       messageClass: 0x4, // REQUEST
       priority: 6,       // LOW
       ack: true,
     });
     const label = targetNode === 0xFE ? 'All Nodes (0xFE sweep)' : `${nodeName(targetNode)} (${hex(targetNode)})`;
-    els.faultStatus.textContent = `Requested GET_FAULTS -> ${label}`;
+    els.faultStatus.textContent = `Requested FAULTS -> ${label}`;
   } catch (err) {
     els.faultStatus.textContent = `Fault refresh failed: ${err.message || err}`;
   }
@@ -759,25 +759,25 @@ function openNodeFaults(nodeId) {
   }
 }
 
-/* ---------------- Subscriptions & Web Serial TX ---------------- */
+/* ---------------- Subscriptions & Web Serial TX (DEOS v2.0) ---------------- */
 const PREFERRED_SUB_CMD = {
-  0x00: 0x07, // SYSTEM -> HEARTBEAT
-  0x01: 0x02, // TRACTION -> GET_STATUS
-  0x02: 0x02, // STEERING -> GET_STATUS
-  0x03: 0x02, // BRAKE -> GET_STATUS
-  0x04: 0x02, // BMS -> STATUS
-  0x05: 0x03, // CALIBRATION -> CAL_GET_STATUS
-  0x07: 0x01, // SENSORS -> IMU_DATA
-  0x08: 0x04, // LIGHTING -> STATUS
+  0x00: 0x04, // SYSTEM -> HEARTBEAT
+  0x02: 0x01, // CALIBRATION -> STATUS
+  0x05: 0x01, // TRACTION -> STATUS
+  0x06: 0x01, // STEERING -> STATUS
+  0x07: 0x01, // BRAKE -> STATUS
+  0x08: 0x01, // BMS -> STATUS
+  0x09: 0x01, // IMU -> ALL_DATA
+  0x0A: 0x01, // LIGHTING -> STATUS
 };
 
 const CARD_TARGETS = {
-  bms:      { node: 0x20, service: 0x04, pollCmd: 0x01, subCmd: 0x02 }, // BMS_MAIN -> GET_STATUS / STATUS
-  traction: { node: 0x10, service: 0x01, pollCmd: 0x02, subCmd: 0x02 }, // TRACTION -> GET_STATUS
-  steering: { node: 0x11, service: 0x02, pollCmd: 0x02, subCmd: 0x02 }, // STEERING -> GET_STATUS
-  brake:    { node: 0x12, service: 0x03, pollCmd: 0x02, subCmd: 0x02 }, // BRAKE -> GET_STATUS
-  imu:      { node: 0x13, service: 0x07, pollCmd: 0x01, subCmd: 0x01 }, // IMU -> IMU_DATA
-  lighting: { node: 0x03, service: 0x08, pollCmd: 0x03, subCmd: 0x04 }, // MAIN_STM32 -> GET_STATUS / STATUS
+  bms:      { node: 0x20, service: 0x08, pollCmd: 0x01, subCmd: 0x01 }, // BMS_MAIN -> STATUS
+  traction: { node: 0x10, service: 0x05, pollCmd: 0x01, subCmd: 0x01 }, // TRACTION -> STATUS
+  steering: { node: 0x11, service: 0x06, pollCmd: 0x01, subCmd: 0x01 }, // STEERING -> STATUS
+  brake:    { node: 0x12, service: 0x07, pollCmd: 0x01, subCmd: 0x01 }, // BRAKE -> STATUS
+  imu:      { node: 0x13, service: 0x09, pollCmd: 0x01, subCmd: 0x01 }, // IMU -> ALL_DATA
+  lighting: { node: 0x01, service: 0x0A, pollCmd: 0x01, subCmd: 0x01 }, // MAIN_STM32 -> STATUS
 };
 
 function populateSubCommandOptions() {
@@ -921,7 +921,7 @@ async function toggleCardSubscription(key) {
     await sendDeosFrame({
       destination: cfg.node,
       service: 0x00, // SYSTEM
-      command: 0x0A, // SUBSCRIBE
+      command: 0x06, // SUBSCRIBE
       payload,
       ack: true,
     });
@@ -943,7 +943,7 @@ async function sendSubscribe() {
     await sendDeosFrame({
       destination,
       service: 0x00, // SYSTEM
-      command: 0x0A, // SUBSCRIBE
+      command: 0x06, // SUBSCRIBE
       payload,
       ack: true,
     });
@@ -964,7 +964,7 @@ async function sendUnsubscribe(idx) {
     await sendDeosFrame({
       destination: sub.node,
       service: 0x00, // SYSTEM
-      command: 0x0B, // UNSUBSCRIBE
+      command: 0x07, // UNSUBSCRIBE
       payload,
       ack: true,
     });

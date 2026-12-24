@@ -9,10 +9,11 @@
 #include <zephyr/sys/atomic.h>
 
 /**
- * @brief Bidirectional DEOS CAN-FD <-> Daly Classic CAN BMS Gateway.
+ * @brief Bidirectional DEOS CAN-FD <-> Daly Classic CAN BMS Gateway (DEOS v2.0).
  *
  * Two-phase lifecycle prevents boot race conditions:
- *   1. init()  : validates Daly CAN and registers DEOS handlers (before deos_start()).
+ *   1. init()  : validates Daly CAN and registers compile-time enforced DEOS
+ *                telemetry providers (before deos_start()).
  *   2. start() : installs CAN RX filter & Bus-Off hooks, starts Daly CAN, and
  *                spawns named worker threads (after deos_can_transport_init() + deos_start()).
  *   3. supervise(): called periodically from main() to handle Bus-Off recovery
@@ -29,38 +30,25 @@ public:
     void supervise();
 
 private:
-    enum class ListJob : uint8_t {
-        CellVoltages = 0,
-        Temperatures,
-        Balancing,
-    };
-
-    struct ListRequest {
-        BmsDevice *device;
-        deos_node_id_t target;
-        ListJob job;
-    };
-
     BmsDevice *findBmsByNodeId(deos_node_id_t node_id);
     BmsDevice *findBmsByBoardId(uint8_t board_id);
 
     int registerHandlersForNode(deos_node_id_t node_id);
     void sendDalyRequest(uint8_t data_id, uint8_t board_num, k_timeout_t timeout);
-    void queueList(BmsDevice *device, deos_node_id_t target, ListJob job);
 
-    void sendBmsStatus(BmsDevice *device, deos_node_id_t target_node);
-    void sendCellVoltages(BmsDevice *device, deos_node_id_t target_node);
-    void sendTemperatures(BmsDevice *device, deos_node_id_t target_node);
-    void sendBalancing(BmsDevice *device, deos_node_id_t target_node);
+    deos_result_t fillStatusPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len);
+    deos_result_t fillCellVoltagesPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len);
+    deos_result_t fillTemperaturesPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len);
+    deos_result_t fillBalancingPayload(BmsDevice *device, uint8_t *out_buf, uint8_t *out_len);
 
     void handleDalyFrame(const struct can_frame &frame);
     void dalyRxLoop();
     void dalyPollingLoop();
-    void listSenderLoop();
 
     static int bmsStateValidateCb(deos_state_t current_state, deos_state_t requested_state,
                                   deos_node_id_t requester, void *ctx);
-    static int deosMsgHandler(const deos_message_t *msg, void *user_data);
+    static deos_result_t telemetryProviderCb(const deos_message_t *req, uint8_t *out_buf,
+                                             uint8_t *out_len, void *user_data);
     static void dalyRxIsr(const struct device *dev, struct can_frame *frame, void *user_data);
     static void deosCanStateChangeIsr(const struct device *dev, enum can_state state,
                                       struct can_bus_err_cnt err_cnt, void *user_data);
@@ -68,7 +56,6 @@ private:
                                       struct can_bus_err_cnt err_cnt, void *user_data);
     static void dalyRxThreadEntry(void *p1, void *p2, void *p3);
     static void dalyPollThreadEntry(void *p1, void *p2, void *p3);
-    static void listSenderThreadEntry(void *p1, void *p2, void *p3);
 
     BmsDevice devices_[2];
     const struct device *can_deos_ = nullptr;
@@ -83,9 +70,6 @@ private:
 
     struct k_msgq daly_rx_q_{};
     alignas(4) char daly_rx_q_buf_[32 * sizeof(struct can_frame)]{};
-
-    struct k_msgq list_job_q_{};
-    alignas(4) char list_job_q_buf_[8 * sizeof(ListRequest)]{};
 
     atomic_t daly_rx_drop_count_ = ATOMIC_INIT(0);
     atomic_t deos_bus_off_flag_  = ATOMIC_INIT(0);

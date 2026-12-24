@@ -28,7 +28,7 @@ public:
     bool is_ready() const override;
     bool has_magnetometer() const override;
     uint16_t last_fault_id() const override;
-    int read_sample(struct deos_sensor_imu_payload &out) override;
+    int read_sample(struct deos_imu_all_payload &out) override;
 
 private:
     enum class MagType : uint8_t {

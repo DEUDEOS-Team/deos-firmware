@@ -14,11 +14,12 @@ LORA_MAGIC_2 = 0x55
 LORA_FLAG_NONE = 0x00
 LORA_FLAG_IS_ACK = 0x02
 
+DEOS_PROTOCOL_VERSION = 0x20
 DEOS_PRIO_NETWORK = 5
-DEOS_CLASS_NETWORK = 0x07
+DEOS_CLASS_REQUEST = 0x04
+DEOS_CLASS_RESPONSE = 0x05
 DEOS_SERVICE_SYSTEM = 0x00
-DEOS_CMD_SYSTEM_PING = 0x08
-DEOS_CMD_SYSTEM_PONG = 0x09
+DEOS_CMD_SYSTEM_PING = 0x05
 DEOS_NODE_GROUND_CONTROL = 0x02
 
 def crc16_ccitt(crc, data):
@@ -59,8 +60,8 @@ class PingSender:
     def send_ping(self, dest_node):
         payload = struct.pack('<I', self.ping_id) # 4 bytes ping id
         header = struct.pack('<BBBBBBBBB',
-            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_NETWORK, 0x11,
-            DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PING,
+            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_NETWORK, DEOS_PROTOCOL_VERSION,
+            DEOS_CLASS_REQUEST, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PING,
             self.seq, len(payload)
         )
         self.seq = (self.seq + 1) & 0xFF
@@ -120,19 +121,19 @@ class PingSender:
         dest, src, prio, ver, msg_class, service, cmd, seq, payload_len = struct.unpack('<BBBBBBBBB', payload[:9])
         msg_payload = payload[9:9+payload_len]
         
-        if msg_class == DEOS_CLASS_NETWORK and cmd == DEOS_CMD_SYSTEM_PONG:
-            if len(msg_payload) == 4:
-                recv_ping_id = struct.unpack('<I', msg_payload)[0]
-                tprint(f"[RX] PONG alindi <- Kaynak: 0x{src:02X}, Ping ID: {recv_ping_id}")
+        if msg_class == DEOS_CLASS_RESPONSE and service == DEOS_SERVICE_SYSTEM and cmd == DEOS_CMD_SYSTEM_PING:
+            if len(msg_payload) == 5:
+                result, recv_ping_id = struct.unpack('<BI', msg_payload)
+                tprint(f"[RX] PING YANITI alindi <- Kaynak: 0x{src:02X}, Result: 0x{result:02X}, Ping ID: {recv_ping_id}")
             else:
-                tprint(f"[RX] PONG alindi <- Kaynak: 0x{src:02X}, HATA: Payload 4 byte degil!")
+                tprint(f"[RX] PING YANITI alindi <- Kaynak: 0x{src:02X}, HATA: Payload 5 byte degil ({len(msg_payload)} B)!")
 
     def run(self):
         t = threading.Thread(target=self.rx_thread, daemon=True)
         t.start()
         
-        tprint("--- DEOS Ping Aracina Hosgeldiniz ---")
-        tprint("Ping atmak istediginiz hedefin Node ID'sini HEX veya DEC olarak girin (orn: 0x03 veya 3). Cikmak icin q.")
+        tprint("--- DEOS v2.0 Ping Aracina Hosgeldiniz ---")
+        tprint("Ping atmak istediginiz hedefin Node ID'sini HEX veya DEC olarak girin (orn: 0x01 veya 1). Cikmak icin q.")
         
         try:
             while True:

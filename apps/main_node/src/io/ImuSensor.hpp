@@ -24,10 +24,17 @@ public:
         int16_t gyro_bias_z;
     } __attribute__((packed));
 
-    int read_compensated_sample(struct deos_sensor_imu_payload &out);
+    int read_compensated_sample(struct deos_imu_all_payload &out);
 
 private:
-    static int imu_data_request_cb(const deos_message_t *request, void *user_data);
+    static deos_result_t imu_all_data_cb(const deos_message_t *req, uint8_t *out_buf,
+                                         uint8_t *out_len, void *user_data);
+    static deos_result_t imu_accel_cb(const deos_message_t *req, uint8_t *out_buf,
+                                      uint8_t *out_len, void *user_data);
+    static deos_result_t imu_gyro_cb(const deos_message_t *req, uint8_t *out_buf,
+                                     uint8_t *out_len, void *user_data);
+    static deos_result_t imu_mag_cb(const deos_message_t *req, uint8_t *out_buf,
+                                    uint8_t *out_len, void *user_data);
     static int cal_start_cb(const struct deos_calibration_start_payload *req,
                             uint16_t *out_fault_id, void *ctx);
     static int cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,

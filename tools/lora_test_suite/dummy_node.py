@@ -9,59 +9,61 @@ def tprint(*args, **kwargs):
     msg = " ".join(map(str, args))
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] {msg}", **kwargs)
 
+# DEOS Protocol v2.0 (0x20)
+DEOS_PROTOCOL_VERSION = 0x20
+
 # DEOS Node IDs
+DEOS_NODE_MAIN_STM32 = 0x01
 DEOS_NODE_GROUND_CONTROL = 0x02
-DEOS_NODE_MAIN_STM32 = 0x03
+DEOS_NODE_ROS_BRIDGE = 0x03
 DEOS_NODE_TRACTION = 0x10
 DEOS_NODE_STEERING = 0x11
 DEOS_NODE_BRAKE = 0x12
+DEOS_NODE_IMU = 0x13
 DEOS_NODE_BMS_MAIN = 0x20
 DEOS_NODE_BMS_AUX = 0x21
-DEOS_NODE_BMS_GATEWAY = 0x30
+DEOS_NODE_BMS_GATEWAY = 0x22
 
 # DEOS Priorities
 DEOS_PRIO_CONTROL = 2
 DEOS_PRIO_STATUS = 3
-DEOS_PRIO_CONFIG = 4
+DEOS_PRIO_SERVICE = 4
 DEOS_PRIO_NETWORK = 5
 
-# DEOS Classes
-DEOS_CLASS_SAFETY   = 0x00
+# DEOS Classes (v2.0)
+DEOS_CLASS_SETPOINT = 0x00
 DEOS_CLASS_COMMAND  = 0x01
-DEOS_CLASS_STATUS   = 0x02
-DEOS_CLASS_EVENT    = 0x03
+DEOS_CLASS_EVENT    = 0x02
+DEOS_CLASS_STATUS   = 0x03
 DEOS_CLASS_REQUEST  = 0x04
 DEOS_CLASS_RESPONSE = 0x05
-DEOS_CLASS_CONFIG   = 0x06
-DEOS_CLASS_NETWORK  = 0x07
 
-# DEOS Services
+# DEOS Services (v2.0)
 DEOS_SERVICE_SYSTEM = 0x00
-DEOS_SERVICE_TRACTION = 0x01
-DEOS_SERVICE_STEERING = 0x02
-DEOS_SERVICE_BRAKE = 0x03
-DEOS_SERVICE_BMS = 0x04
-DEOS_SERVICE_SAFETY = 0x05
-DEOS_SERVICE_DIAGNOSTIC = 0x06
-DEOS_SERVICE_SENSORS = 0x07
-DEOS_SERVICE_LIGHTING = 0x08
+DEOS_SERVICE_DIAGNOSTIC = 0x01
+DEOS_SERVICE_CALIBRATION = 0x02
+DEOS_SERVICE_PARAMETERS = 0x03
+DEOS_SERVICE_MOTION = 0x04
+DEOS_SERVICE_TRACTION = 0x05
+DEOS_SERVICE_STEERING = 0x06
+DEOS_SERVICE_BRAKE = 0x07
+DEOS_SERVICE_BMS = 0x08
+DEOS_SERVICE_IMU = 0x09
+DEOS_SERVICE_LIGHTING = 0x0A
 
-# DEOS Commands
-DEOS_CMD_SYSTEM_GET_STATE = 0x01
-DEOS_CMD_SYSTEM_SET_STATE = 0x02
-DEOS_CMD_SYSTEM_HEARTBEAT = 0x07
-DEOS_CMD_SYSTEM_PING = 0x08
-DEOS_CMD_SYSTEM_PONG = 0x09
-DEOS_CMD_SYSTEM_SUBSCRIBE = 0x0A
-DEOS_CMD_SYSTEM_UNSUBSCRIBE = 0x0B
-DEOS_CMD_SYSTEM_GET_SUBSCRIPTIONS = 0x0C
+# DEOS Commands (v2.0 Pattern A)
+DEOS_CMD_SYSTEM_STATE = 0x01
+DEOS_CMD_SYSTEM_MODE = 0x02
+DEOS_CMD_SYSTEM_NODE_INFO = 0x03
+DEOS_CMD_SYSTEM_HEARTBEAT = 0x04
+DEOS_CMD_SYSTEM_PING = 0x05
+DEOS_CMD_SYSTEM_SUBSCRIBE = 0x06
+DEOS_CMD_SYSTEM_UNSUBSCRIBE = 0x07
 
-DEOS_CMD_BMS_GET_STATUS = 0x01
-DEOS_CMD_BMS_STATUS = 0x02
-DEOS_CMD_BMS_GET_CELL_VOLTAGES = 0x03
-DEOS_CMD_BMS_CELL_VOLTAGES = 0x04
-DEOS_CMD_BMS_GET_BALANCING = 0x07
-DEOS_CMD_BMS_BALANCING = 0x08
+DEOS_CMD_BMS_STATUS = 0x01
+DEOS_CMD_BMS_CELL_VOLTAGES = 0x02
+DEOS_CMD_BMS_TEMPERATURES = 0x03
+DEOS_CMD_BMS_BALANCING = 0x04
 
 DEOS_INTERVAL_ON_CHANGE = 0xFFFF
 
@@ -136,9 +138,9 @@ class DeosLoraDummy:
 
     def send_message(self, dest, prio, msg_class, service, cmd, payload=b''):
         # Universal DEOS Transport Frame (9-bayt header):
-        # dest(1), src(1), prio(1), ver(1=0x11), class(1), service(1), cmd(1), seq(1), len(1)
+        # dest(1), src(1), prio(1), ver(1=0x20), class(1), service(1), cmd(1), seq(1), len(1)
         header = struct.pack('<BBBBBBBBB',
-            dest, DEOS_NODE_GROUND_CONTROL, prio, 0x11, msg_class, service, cmd, self.seq, len(payload)
+            dest, DEOS_NODE_GROUND_CONTROL, prio, DEOS_PROTOCOL_VERSION, msg_class, service, cmd, self.seq, len(payload)
         )
         self.seq = (self.seq + 1) & 0xFF
         full_payload = header + payload
@@ -230,9 +232,9 @@ class DeosLoraDummy:
         dest, src, prio, ver, msg_class, service, cmd, seq, payload_len = struct.unpack('<BBBBBBBBB', payload[:9])
         msg_payload = payload[9:9+payload_len]
         
-        # PONG
-        if service == DEOS_SERVICE_SYSTEM and cmd == DEOS_CMD_SYSTEM_PONG:
-            tprint(f"[RX] PONG (Node 0x{src:02X})")
+        # PING RESPONSE
+        if service == DEOS_SERVICE_SYSTEM and msg_class == DEOS_CLASS_RESPONSE and cmd == DEOS_CMD_SYSTEM_PING:
+            tprint(f"[RX] PING RESPONSE (Node 0x{src:02X})")
             
         # HEARTBEAT
         elif service == DEOS_SERVICE_SYSTEM and cmd == DEOS_CMD_SYSTEM_HEARTBEAT:
@@ -262,28 +264,25 @@ class DeosLoraDummy:
                 tprint(f"[RX] UNSUBSCRIBE YANITI (Node 0x{src:02X}): Sonuc = {res_name}")
 
         # BMS STATUS
-        elif service == DEOS_SERVICE_BMS and (cmd == DEOS_CMD_BMS_STATUS or cmd == DEOS_CMD_BMS_GET_STATUS):
-            if len(msg_payload) >= 16:
-                pack_v, pack_i, soc, temp, min_cv, max_cv, nom_v, cell_c, temp_c = struct.unpack('<HhHhHHHBB', msg_payload[:16])
-                tprint(f"[RX] BMS STATUS (Node 0x{src:02X}): Pack V: {pack_v} mV, I: {pack_i} cA, SOC: {soc/10} %, Cells: {cell_c}")
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_STATUS:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 16:
+                pack_v, pack_i, soc, temp, min_cv, max_cv, nom_v, cell_c, temp_c = struct.unpack('<HhHhHHHBB', body[:16])
+                tprint(f"[RX] BMS STATUS (Node 0x{src:02X}): Pack V: {pack_v/100.0:.2f} V, I: {pack_i/10.0:.1f} A, SOC: {soc/100.0:.2f} %, Cells: {cell_c}")
                 
-        # BMS CELL VOLTAGE
-        elif service == DEOS_SERVICE_BMS and (cmd == DEOS_CMD_BMS_CELL_VOLTAGES or cmd == DEOS_CMD_BMS_GET_CELL_VOLTAGES):
-            if len(msg_payload) >= 3:
-                idx, vol = struct.unpack('<BH', msg_payload[:3])
-                if idx == 0:
-                    tprint(f"[RX] BMS CELL VOLTAGE (Node 0x{src:02X}): Liste Sonu.")
-                else:
-                    tprint(f"[RX] BMS CELL VOLTAGE (Node 0x{src:02X}): Hücre {idx} = {vol} mV")
+        # BMS CELL VOLTAGES (v2.0 Batched)
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_CELL_VOLTAGES:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 2:
+                start_idx, count = struct.unpack('<BB', body[:2])
+                tprint(f"[RX] BMS CELL VOLTAGES (Node 0x{src:02X}): start=#{start_idx}, count={count}")
                     
-        # BMS BALANCING
-        elif service == DEOS_SERVICE_BMS and (cmd == DEOS_CMD_BMS_BALANCING or cmd == DEOS_CMD_BMS_GET_BALANCING):
-            if len(msg_payload) >= 2:
-                idx, st = struct.unpack('<BB', msg_payload[:2])
-                if idx == 0:
-                    tprint(f"[RX] BMS BALANCING (Node 0x{src:02X}): Liste Sonu. Genel Durum = {st}")
-                else:
-                    tprint(f"[RX] BMS BALANCING (Node 0x{src:02X}): Hücre {idx} Durumu = {st}")
+        # BMS BALANCING (v2.0 5-byte bitmask)
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_BALANCING:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 5:
+                cell_c, mask = struct.unpack('<BI', body[:5])
+                tprint(f"[RX] BMS BALANCING (Node 0x{src:02X}): {cell_c}S | mask=0x{mask:08X}")
         else:
             tprint(f"[RX] Servis: 0x{service:02X}, Cmd: 0x{cmd:02X} (Gelen: 0x{src:02X})")
 
@@ -297,13 +296,13 @@ class DeosLoraDummy:
             self.subscribe(DEOS_NODE_MAIN_STM32, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, interval_ms=1000, lease_ttl_s=0)
             time.sleep(0.5)
 
-            tprint("BMS Düğümüne (BMS Main) GET_STATUS aboneliği başlatılıyor (1000 ms, TTL=0)...")
-            self.subscribe(DEOS_NODE_BMS_MAIN, DEOS_SERVICE_BMS, DEOS_CMD_BMS_GET_STATUS, interval_ms=1000, lease_ttl_s=0)
+            tprint("BMS Düğümüne (BMS Main) STATUS aboneliği başlatılıyor (1000 ms, TTL=0)...")
+            self.subscribe(DEOS_NODE_BMS_MAIN, DEOS_SERVICE_BMS, DEOS_CMD_BMS_STATUS, interval_ms=1000, lease_ttl_s=0)
             
             while True:
                 tprint("\n[TX] Periyodik PING atılıyor...")
                 ping_payload = struct.pack('<I', 0xDEADBEEF)
-                self.send_message(DEOS_NODE_MAIN_STM32, DEOS_PRIO_NETWORK, DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PING, ping_payload)
+                self.send_message(DEOS_NODE_MAIN_STM32, DEOS_PRIO_NETWORK, DEOS_CLASS_REQUEST, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_PING, ping_payload)
                 
                 tprint("Abonelik akışı ve ping yanıtları dinleniyor (3 saniye)...")
                 time.sleep(3)

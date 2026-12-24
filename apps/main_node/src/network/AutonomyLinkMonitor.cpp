@@ -105,7 +105,7 @@ AutonomyLinkMonitor::TickEvent AutonomyLinkMonitor::tick(deos_state_t global_sta
         return event;
     }
 
-    /* Case 3: Other passive modes/states (e.g. AUTONOMOUS STANDBY/READY, TEST, SERVICE, NORMAL) */
+    /* Case 3: Other passive modes/states (e.g. AUTONOMOUS STANDBY/READY, TEST, SERVICE) */
     if (manual_error_active_ && alive_ready_window) {
         manual_error_active_ = false;
         event.action = TickAction::CLEAR_MANUAL_ERROR;

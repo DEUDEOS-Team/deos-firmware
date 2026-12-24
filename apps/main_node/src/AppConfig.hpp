@@ -217,8 +217,8 @@ inline constexpr bool kMainHasLocalEstop =
 /**
  * @brief Arac acilisinda varsayilan ICD calisma modu (guvenli varsayilan: MANUAL).
  *
- * Operator SET_MODE ile AUTONOMOUS, MANUAL, NORMAL, SERVICE veya TEST modunu
- * acikca secer; sistem paket icerigine bakarak mod tahmini yapmaz.
+ * Operator SYSTEM/MODE COMMAND ile MANUAL, AUTONOMOUS, SERVICE veya TEST
+ * modunu acikca secer; sistem paket icerigine bakarak mod tahmini yapmaz.
  */
 inline constexpr deos_mode_t kDefaultVehicleMode = DEOS_MODE_MANUAL;
 

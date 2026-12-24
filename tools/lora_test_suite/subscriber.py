@@ -18,28 +18,34 @@ def tprint(*args, **kwargs):
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] {msg}", **kwargs)
 
 # ============================================================================
-# DEOS Protocol Definitions (ICD v1.1)
+# DEOS Protocol Definitions (ICD v2.0 / 0x20)
 # ============================================================================
 
+DEOS_PROTOCOL_VERSION = 0x20
+
 # Düğüm Kimlikleri (Node IDs)
+DEOS_NODE_MAIN_STM32       = 0x01
 DEOS_NODE_GROUND_CONTROL   = 0x02
-DEOS_NODE_MAIN_STM32       = 0x03
+DEOS_NODE_ROS_BRIDGE       = 0x03
 DEOS_NODE_TRACTION         = 0x10
 DEOS_NODE_STEERING         = 0x11
 DEOS_NODE_BRAKE            = 0x12
+DEOS_NODE_IMU              = 0x13
 DEOS_NODE_BMS_MAIN         = 0x20
 DEOS_NODE_BMS_AUX          = 0x21
-DEOS_NODE_BMS_GATEWAY      = 0x30
+DEOS_NODE_BMS_GATEWAY      = 0x22
 DEOS_NODE_DIAG_TOOL        = 0xF0
 DEOS_NODE_CAN_BROADCAST    = 0xFE
 DEOS_NODE_GLOBAL_BROADCAST = 0xFF
 
 NODE_NAMES = {
-    DEOS_NODE_GROUND_CONTROL:   "GROUND_CONTROL (Yer Kontrol)",
     DEOS_NODE_MAIN_STM32:       "MAIN_STM32 (Ana Beyin)",
+    DEOS_NODE_GROUND_CONTROL:   "GROUND_CONTROL (Yer Kontrol)",
+    DEOS_NODE_ROS_BRIDGE:       "ROS_BRIDGE (Otonomi)",
     DEOS_NODE_TRACTION:         "TRACTION (Motor/Çekiş)",
     DEOS_NODE_STEERING:         "STEERING (Direksiyon)",
     DEOS_NODE_BRAKE:            "BRAKE (Fren)",
+    DEOS_NODE_IMU:              "IMU (Eylemsizlik)",
     DEOS_NODE_BMS_MAIN:         "BMS_MAIN (Ana Batarya)",
     DEOS_NODE_BMS_AUX:          "BMS_AUX (Yedek Batarya)",
     DEOS_NODE_BMS_GATEWAY:      "BMS_GATEWAY",
@@ -52,76 +58,73 @@ NODE_NAMES = {
 DEOS_PRIO_EMERGENCY = 0
 DEOS_PRIO_CONTROL   = 2
 DEOS_PRIO_STATUS    = 3
-DEOS_PRIO_CONFIG    = 4
+DEOS_PRIO_SERVICE   = 4
 DEOS_PRIO_NETWORK   = 5
 
-# Mesaj Sınıfları (Message Classes)
-DEOS_CLASS_SAFETY   = 0x00
+# Mesaj Sınıfları (Message Classes — v2.0)
+DEOS_CLASS_SETPOINT = 0x00
 DEOS_CLASS_COMMAND  = 0x01
-DEOS_CLASS_STATUS   = 0x02
-DEOS_CLASS_EVENT    = 0x03
+DEOS_CLASS_EVENT    = 0x02
+DEOS_CLASS_STATUS   = 0x03
 DEOS_CLASS_REQUEST  = 0x04
 DEOS_CLASS_RESPONSE = 0x05
-DEOS_CLASS_CONFIG   = 0x06
-DEOS_CLASS_NETWORK  = 0x07
 
-# Servisler (Services)
-DEOS_SERVICE_SYSTEM     = 0x00
-DEOS_SERVICE_TRACTION   = 0x01
-DEOS_SERVICE_STEERING   = 0x02
-DEOS_SERVICE_BRAKE      = 0x03
-DEOS_SERVICE_BMS        = 0x04
-DEOS_SERVICE_SAFETY     = 0x05
-DEOS_SERVICE_DIAGNOSTIC = 0x06
-DEOS_SERVICE_SENSORS    = 0x07
-DEOS_SERVICE_LIGHTING   = 0x08
-DEOS_SERVICE_MOTION     = 0x09
+# Servisler (Services — v2.0)
+DEOS_SERVICE_SYSTEM      = 0x00
+DEOS_SERVICE_DIAGNOSTIC  = 0x01
+DEOS_SERVICE_CALIBRATION = 0x02
+DEOS_SERVICE_PARAMETERS  = 0x03
+DEOS_SERVICE_MOTION      = 0x04
+DEOS_SERVICE_TRACTION    = 0x05
+DEOS_SERVICE_STEERING    = 0x06
+DEOS_SERVICE_BRAKE       = 0x07
+DEOS_SERVICE_BMS         = 0x08
+DEOS_SERVICE_IMU         = 0x09
+DEOS_SERVICE_LIGHTING    = 0x0A
 
 SERVICE_NAMES = {
-    DEOS_SERVICE_SYSTEM:     "SYSTEM",
-    DEOS_SERVICE_TRACTION:   "TRACTION",
-    DEOS_SERVICE_STEERING:   "STEERING",
-    DEOS_SERVICE_BRAKE:      "BRAKE",
-    DEOS_SERVICE_BMS:        "BMS",
-    DEOS_SERVICE_SAFETY:     "SAFETY",
-    DEOS_SERVICE_DIAGNOSTIC: "DIAGNOSTIC",
-    DEOS_SERVICE_SENSORS:    "SENSORS",
-    DEOS_SERVICE_LIGHTING:   "LIGHTING",
-    DEOS_SERVICE_MOTION:     "MOTION"
+    DEOS_SERVICE_SYSTEM:      "SYSTEM",
+    DEOS_SERVICE_DIAGNOSTIC:  "DIAGNOSTIC",
+    DEOS_SERVICE_CALIBRATION: "CALIBRATION",
+    DEOS_SERVICE_PARAMETERS:  "PARAMETERS",
+    DEOS_SERVICE_MOTION:      "MOTION",
+    DEOS_SERVICE_TRACTION:    "TRACTION",
+    DEOS_SERVICE_STEERING:    "STEERING",
+    DEOS_SERVICE_BRAKE:       "BRAKE",
+    DEOS_SERVICE_BMS:         "BMS",
+    DEOS_SERVICE_IMU:         "IMU",
+    DEOS_SERVICE_LIGHTING:    "LIGHTING"
 }
 
-# Komutlar (Commands)
-DEOS_CMD_SYSTEM_GET_STATE          = 0x01
-DEOS_CMD_SYSTEM_SET_STATE          = 0x02
-DEOS_CMD_SYSTEM_GET_NODE_INFO      = 0x06
-DEOS_CMD_SYSTEM_HEARTBEAT          = 0x07
-DEOS_CMD_SYSTEM_PING               = 0x08
-DEOS_CMD_SYSTEM_PONG               = 0x09
-DEOS_CMD_SYSTEM_SUBSCRIBE          = 0x0A
-DEOS_CMD_SYSTEM_UNSUBSCRIBE        = 0x0B
-DEOS_CMD_SYSTEM_GET_SUBSCRIPTIONS  = 0x0C
+# Komutlar (Commands — v2.0 Pattern A)
+DEOS_CMD_SYSTEM_STATE          = 0x01
+DEOS_CMD_SYSTEM_MODE           = 0x02
+DEOS_CMD_SYSTEM_NODE_INFO      = 0x03
+DEOS_CMD_SYSTEM_HEARTBEAT      = 0x04
+DEOS_CMD_SYSTEM_PING           = 0x05
+DEOS_CMD_SYSTEM_SUBSCRIBE      = 0x06
+DEOS_CMD_SYSTEM_UNSUBSCRIBE    = 0x07
 
-DEOS_CMD_BMS_GET_STATUS            = 0x01
-DEOS_CMD_BMS_STATUS                = 0x02
-DEOS_CMD_BMS_GET_CELL_VOLTAGES     = 0x03
-DEOS_CMD_BMS_CELL_VOLTAGES         = 0x04
-DEOS_CMD_BMS_GET_BALANCING         = 0x07
-DEOS_CMD_BMS_BALANCING             = 0x08
+DEOS_CMD_DIAG_FAULTS           = 0x01
+DEOS_CMD_DIAG_CLEAR_FAULTS     = 0x02
+DEOS_CMD_DIAG_NET_STATS        = 0x03
+DEOS_CMD_DIAG_FAULT_EVENT      = 0x04
 
-DEOS_CMD_TRACTION_GET_STATUS       = 0x02
+DEOS_CMD_MOTION_CMD_VEL        = 0x01
+DEOS_CMD_MOTION_LINEAR_VEL     = 0x02
+DEOS_CMD_MOTION_ANGULAR_VEL    = 0x03
+DEOS_CMD_MOTION_STEERING_ANGLE = 0x04
+DEOS_CMD_MOTION_BRAKE          = 0x05
 
-DEOS_CMD_MOTION_CMD_VEL            = 0x01
-DEOS_CMD_MOTION_SET_LINEAR_VEL     = 0x02
-DEOS_CMD_MOTION_SET_ANGULAR_VEL    = 0x03
-DEOS_CMD_MOTION_SET_STEERING_ANGLE = 0x04
-DEOS_CMD_MOTION_SET_BRAKE          = 0x05
+DEOS_CMD_TRACTION_STATUS       = 0x01
+DEOS_CMD_BMS_STATUS            = 0x01
+DEOS_CMD_BMS_CELL_VOLTAGES     = 0x02
+DEOS_CMD_BMS_TEMPERATURES      = 0x03
+DEOS_CMD_BMS_BALANCING         = 0x04
 
-DEOS_CMD_LIGHTING_TURN_ON          = 0x01
-DEOS_CMD_LIGHTING_TURN_OFF         = 0x02
-DEOS_CMD_LIGHTING_STATUS           = 0x03
-DEOS_CMD_LIGHTING_GET_STATUS       = 0x04
-
-DEOS_CMD_DIAG_GET_FAULTS           = 0x02
+DEOS_CMD_IMU_ALL_DATA          = 0x01
+DEOS_CMD_LIGHTING_STATUS       = 0x01
+DEOS_CMD_LIGHTING_SET_LIGHT    = 0x02
 
 # Özel Periyot Değeri: Sadece Durum Değiştiğinde Gönder (On-Change)
 DEOS_INTERVAL_ON_CHANGE = 0xFFFF
@@ -222,9 +225,9 @@ class DeosSubscriber:
 
     def send_message(self, dest, prio, msg_class, service, cmd, payload=b''):
         # Universal DEOS Transport Frame (9-bayt header):
-        # dest(1), src(1), prio(1), ver(1=0x11), class(1), service(1), cmd(1), seq(1), len(1)
+        # dest(1), src(1), prio(1), ver(1=0x20), class(1), service(1), cmd(1), seq(1), len(1)
         header = struct.pack('<BBBBBBBBB',
-            dest, self.source_node, prio, 0x11, msg_class, service, cmd, self.seq, len(payload)
+            dest, self.source_node, prio, DEOS_PROTOCOL_VERSION, msg_class, service, cmd, self.seq, len(payload)
         )
         self.seq = (self.seq + 1) & 0xFF
         full_payload = header + payload
@@ -379,25 +382,32 @@ class DeosSubscriber:
                 tprint(f"[STREAM] HEARTBEAT ({node_name}) -> (Boş)")
 
         # 4. BMS STATUS STREAM
-        elif service == DEOS_SERVICE_BMS and (cmd == DEOS_CMD_BMS_STATUS or cmd == DEOS_CMD_BMS_GET_STATUS):
-            if len(msg_payload) >= 16:
-                pack_v, pack_i, soc, temp, min_cv, max_cv, nom_v, cell_c, temp_c = struct.unpack('<HhHhHHHBB', msg_payload[:16])
-                tprint(f"[STREAM] BMS STATUS ({node_name}): Gerilim: {pack_v/1000.0:.2f} V, Akım: {pack_i/100.0:.2f} A, "
-                       f"SOC: {soc/10.0:.1f}%, Sıcaklık: {temp/10.0:.1f} °C, Min/Max: {min_cv}/{max_cv} mV, Hücre Sayısı: {cell_c}")
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_STATUS:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 16:
+                pack_v, pack_i, soc, temp, min_cv, max_cv, nom_v, cell_c, temp_c = struct.unpack('<HhHhHHHBB', body[:16])
+                tprint(f"[STREAM] BMS STATUS ({node_name}): Gerilim: {pack_v/100.0:.2f} V, Akım: {pack_i/10.0:.1f} A, "
+                       f"SOC: {soc/100.0:.2f}%, Sıcaklık: {temp/10.0:.1f} °C, Min/Max: {min_cv}/{max_cv} mV, Hücre Sayısı: {cell_c}")
             else:
                 tprint(f"[STREAM] BMS STATUS ({node_name}): Ham veri: {msg_payload.hex()}")
 
-        # 5. BMS CELL VOLTAGES STREAM
-        elif service == DEOS_SERVICE_BMS and (cmd == DEOS_CMD_BMS_CELL_VOLTAGES or cmd == DEOS_CMD_BMS_GET_CELL_VOLTAGES):
-            if len(msg_payload) >= 3:
-                idx, vol = struct.unpack('<BH', msg_payload[:3])
-                if idx == 0:
-                    tprint(f"[STREAM] BMS CELL VOLTAGES ({node_name}): Hücre Listesi Sonu.")
-                else:
-                    tprint(f"[STREAM] BMS CELL VOLTAGES ({node_name}): Hücre #{idx} = {vol} mV")
+        # 5. BMS CELL VOLTAGES STREAM (v2.0 Batched)
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_CELL_VOLTAGES:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 2:
+                start_idx, count = struct.unpack('<BB', body[:2])
+                volts = [struct.unpack_from('<H', body, 2 + i * 2)[0] for i in range(count) if 2 + (i + 1) * 2 <= len(body)]
+                tprint(f"[STREAM] BMS CELL VOLTAGES ({node_name}): #{start_idx}..#{start_idx+len(volts)-1} -> {volts} mV")
 
-        # 6. LIGHTING STATUS STREAM
-        elif service == DEOS_SERVICE_LIGHTING and (cmd == DEOS_CMD_LIGHTING_STATUS or cmd == DEOS_CMD_LIGHTING_GET_STATUS):
+        # 6. BMS BALANCING STREAM (v2.0 5-byte bitmask)
+        elif service == DEOS_SERVICE_BMS and cmd == DEOS_CMD_BMS_BALANCING:
+            body = msg_payload[1:] if msg_class == DEOS_CLASS_RESPONSE else msg_payload
+            if len(body) >= 5:
+                cell_count, mask = struct.unpack('<BI', body[:5])
+                tprint(f"[STREAM] BMS BALANCING ({node_name}): {cell_count}S | mask=0x{mask:08X}")
+
+        # 7. LIGHTING STATUS STREAM
+        elif service == DEOS_SERVICE_LIGHTING and cmd == DEOS_CMD_LIGHTING_STATUS:
             tprint(f"[STREAM] LIGHTING STATUS ({node_name}): Ham: {msg_payload.hex()}")
 
         # 7. DİĞER TELEMETRİ / YANIT
@@ -415,14 +425,14 @@ def interactive_menu(sub):
     print("          DEOS TELEMETRİ ABONELİK YÖNETİCİSİ (SUBSCRIBER)           ")
     print("="*70)
     print("Hızlı Ön Tanımlı Abonelikler:")
-    print("  1) Ana Beyin (STM32 - 0x03) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
+    print("  1) Ana Beyin (STM32 - 0x01) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
     print("  2) Ana Batarya (BMS_MAIN - 0x20) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
     print("  3) Motor/Çekiş (TRACTION - 0x10) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
     print("  4) Direksiyon (STEERING - 0x11) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
     print("  5) Fren (BRAKE - 0x12) HEARTBEAT Aboneliği (1000 ms, TTL=0)")
     print("  6) Ana Batarya (BMS_MAIN - 0x20) STATUS Aboneliği (1000 ms, TTL=0)")
     print("  7) Yedek Batarya (BMS_AUX - 0x21) STATUS Aboneliği (1000 ms, TTL=0)")
-    print("  8) Ana Beyin (STM32 - 0x03) On-Change (Değişimde) Aboneliği (0xFFFF)")
+    print("  8) Ana Beyin (STM32 - 0x01) On-Change (Değişimde) Aboneliği (0xFFFF)")
     print("-" * 70)
     print("Özel İşlemler:")
     print("  c) Manuel Özel Abonelik Aç (Custom)")
@@ -449,9 +459,9 @@ def interactive_menu(sub):
             elif choice == '5':
                 sub.subscribe(DEOS_NODE_BRAKE, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, 1000, 0)
             elif choice == '6':
-                sub.subscribe(DEOS_NODE_BMS_MAIN, DEOS_SERVICE_BMS, DEOS_CMD_BMS_GET_STATUS, 1000, 0)
+                sub.subscribe(DEOS_NODE_BMS_MAIN, DEOS_SERVICE_BMS, DEOS_CMD_BMS_STATUS, 1000, 0)
             elif choice == '7':
-                sub.subscribe(DEOS_NODE_BMS_AUX, DEOS_SERVICE_BMS, DEOS_CMD_BMS_GET_STATUS, 1000, 0)
+                sub.subscribe(DEOS_NODE_BMS_AUX, DEOS_SERVICE_BMS, DEOS_CMD_BMS_STATUS, 1000, 0)
             elif choice == '8':
                 sub.subscribe(DEOS_NODE_MAIN_STM32, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_HEARTBEAT, DEOS_INTERVAL_ON_CHANGE, 0)
             elif choice == 'c':

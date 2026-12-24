@@ -49,9 +49,6 @@ inline constexpr uint16_t kDefaultCmdTimeoutMs   = 500U;   /* 500 ms ACTIVE comm
 inline constexpr uint16_t kMinCmdTimeoutMs       = 50U;    /* Never allow 0 (watchdog disable) */
 inline constexpr uint16_t kMaxCmdTimeoutMs       = 5000U;  /* 5.0 s upper watchdog cap */
 
-/* Supported steering control modes for DEOS_CMD_STEERING_SET_MODE */
-inline constexpr uint8_t  kMaxSteeringMode       = 2U;     /* 0: POSITION, 1: ASSIST, 2: STANDBY */
-
 /*
  * Mechanical / encoder configuration written ONLY from Ground Control.
  * Starts unconfigured (0 / NAN) when NVS is empty.

@@ -66,20 +66,20 @@ export class DeosBusSimulator {
 
       const buf = new ArrayBuffer(10);
       const dv = new DataView(buf);
-      dv.setUint16(0, Math.round(speed * 100), true);
-      dv.setUint16(2, Math.round(Math.max(0, current) * 10), true);
+      dv.setInt16(0, Math.round(speed * 1000), true);
+      dv.setInt16(2, Math.round(current * 10), true);
       dv.setInt16(4, Math.round(invTemp * 10), true);
       dv.setInt16(6, Math.round(motTemp * 10), true);
-      dv.setUint8(8, 0x01); // DRIVE
-      dv.setUint8(9, 0x00); // OK
+      dv.setUint8(8, 0x00); // flags: OK
+      dv.setUint8(9, 100);  // torque_limit_pct: 100%
 
       this.#emit({
         priority: 3,
-        messageClass: 0x2, // STATUS
-        service: 0x01, // TRACTION
+        messageClass: 0x3, // STATUS
+        service: 0x05, // TRACTION
         source: 0x10, // TRACTION
-        destination: 0x03, // MAIN_STM32
-        command: 0x02, // GET_STATUS
+        destination: 0x01, // MAIN_STM32
+        command: 0x01, // STATUS
         payload: new Uint8Array(buf),
       });
     }
@@ -94,18 +94,18 @@ export class DeosBusSimulator {
       const buf = new ArrayBuffer(9);
       const dv = new DataView(buf);
       dv.setInt16(0, Math.round(angle * 100), true);
-      dv.setUint16(2, Math.round(current * 10), true);
+      dv.setInt16(2, Math.round(current * 10), true);
       dv.setInt16(4, Math.round(temp * 10), true);
       dv.setInt16(6, Math.round(yaw * 100), true);
-      dv.setUint8(8, 1);
+      dv.setUint8(8, 0x03); // TRACKING | HOMED
 
       this.#emit({
-        priority: 2,
-        messageClass: 0x2,
-        service: 0x02, // STEERING
+        priority: 3,
+        messageClass: 0x3, // STATUS
+        service: 0x06, // STEERING
         source: 0x11, // STEERING
-        destination: 0x03,
-        command: 0x02,
+        destination: 0x01, // MAIN_STM32
+        command: 0x01, // STATUS
         payload: new Uint8Array(buf),
       });
     }
@@ -120,17 +120,17 @@ export class DeosBusSimulator {
       dv.setInt16(6, Math.round(((Math.random() - 0.5) * 0.6) * 100), true);
       dv.setInt16(8, Math.round(((Math.random() - 0.5) * 0.5) * 100), true);
       dv.setInt16(10, Math.round((Math.cos(t * 0.85) * 14.2) * 100), true);
-      dv.setInt16(12, 23, true);
-      dv.setInt16(14, -14, true);
-      dv.setInt16(16, 42, true);
+      dv.setInt16(12, 230, true);
+      dv.setInt16(14, -140, true);
+      dv.setInt16(16, 420, true);
 
       this.#emit({
         priority: 3,
-        messageClass: 0x2,
-        service: 0x07, // SENSORS
+        messageClass: 0x3, // STATUS
+        service: 0x09, // IMU
         source: 0x13, // IMU
-        destination: 0x03,
-        command: 0x01, // IMU_DATA
+        destination: 0x01, // MAIN_STM32
+        command: 0x01, // ALL_DATA
         payload: new Uint8Array(buf),
       });
     }
@@ -143,22 +143,21 @@ export class DeosBusSimulator {
       const current = braking ? 9.4 : 0.3;
       const decel = braking ? -2.4 : 0.0;
 
-      const buf = new ArrayBuffer(10);
+      const buf = new ArrayBuffer(9);
       const dv = new DataView(buf);
       dv.setUint16(0, Math.round(pos * 100), true);
       dv.setUint16(2, force, true);
-      dv.setUint16(4, Math.round(current * 10), true);
+      dv.setInt16(4, Math.round(current * 10), true);
       dv.setInt16(6, Math.round(decel * 100), true);
-      dv.setUint8(8, braking ? 1 : 0);
-      dv.setUint8(9, 0);
+      dv.setUint8(8, braking ? 0x01 : 0x00); // flags: ACTIVE
 
       this.#emit({
-        priority: 1,
-        messageClass: 0x2,
-        service: 0x03, // BRAKE
+        priority: 3,
+        messageClass: 0x3, // STATUS
+        service: 0x07, // BRAKE
         source: 0x12, // BRAKE
-        destination: 0x03,
-        command: 0x02,
+        destination: 0x01, // MAIN_STM32
+        command: 0x01, // STATUS
         payload: new Uint8Array(buf),
       });
     }
@@ -180,16 +179,16 @@ export class DeosBusSimulator {
       dv.setUint16(8, Math.round(minCell * 1000), true);
       dv.setUint16(10, Math.round(maxCell * 1000), true);
       dv.setUint16(12, 5180, true); // 51.80 V nominal
-      dv.setUint8(14, 14);
+      dv.setUint8(14, 20);
       dv.setUint8(15, 4);
 
       this.#emit({
         priority: 3,
-        messageClass: 0x2,
-        service: 0x04, // BMS
+        messageClass: 0x3, // STATUS
+        service: 0x08, // BMS
         source: 0x20, // BMS_MAIN
-        destination: 0x03,
-        command: 0x02, // STATUS
+        destination: 0x01, // MAIN_STM32
+        command: 0x01, // STATUS
         payload: new Uint8Array(buf),
       });
     }
@@ -209,11 +208,11 @@ export class DeosBusSimulator {
 
       this.#emit({
         priority: 3,
-        messageClass: 0x2,
-        service: 0x08, // LIGHTING
-        source: 0x03, // MAIN_STM32
+        messageClass: 0x3, // STATUS
+        service: 0x0A, // LIGHTING
+        source: 0x01, // MAIN_STM32
         destination: 0xFE, // CAN_BROADCAST
-        command: 0x04, // STATUS
+        command: 0x01, // STATUS
         payload: buf,
       });
     }
@@ -221,20 +220,20 @@ export class DeosBusSimulator {
     // 7. Heartbeats (~every 960ms)
     if (this.tick % 8 === 0) {
       const nodes = [
-        [0x03, 0x03], // MAIN_STM32 -> ACTIVE
+        [0x01, 0x03], // MAIN_STM32 -> ACTIVE
         [0x10, 0x03], // TRACTION -> ACTIVE
         [0x11, 0x03], // STEERING -> ACTIVE
         [0x12, 0x03], // BRAKE -> ACTIVE
-        [0x30, 0x02], // BMS_GATEWAY -> READY
+        [0x22, 0x02], // BMS_GATEWAY -> READY
       ];
       const [src, state] = nodes[Math.floor(this.tick / 8) % nodes.length];
       this.#emit({
         priority: 5,
-        messageClass: 0x7, // NETWORK
+        messageClass: 0x3, // STATUS
         service: 0x00, // SYSTEM
         source: src,
         destination: 0xFE, // CAN_BROADCAST
-        command: 0x07, // HEARTBEAT
+        command: 0x04, // HEARTBEAT
         payload: new Uint8Array([state]),
       });
     }
@@ -252,11 +251,11 @@ export class DeosBusSimulator {
 
       this.#emit({
         priority: 4,
-        messageClass: 0x2,
-        service: 0x05, // CALIBRATION
-        source: 0x03,
+        messageClass: 0x3, // STATUS
+        service: 0x02, // CALIBRATION
+        source: 0x01, // MAIN_STM32
         destination: 0x02,
-        command: 0x03, // CAL_GET_STATUS
+        command: 0x01, // STATUS
         payload: new Uint8Array(buf),
       });
     }
@@ -278,11 +277,11 @@ export class DeosBusSimulator {
 
       this.#emit({
         priority: 0,
-        messageClass: 0x3, // EVENT
-        service: 0x06, // DIAGNOSTIC
+        messageClass: 0x2, // EVENT
+        service: 0x01, // DIAGNOSTIC
         source: f.src,
-        destination: 0x03,
-        command: 0x02, // GET_FAULTS
+        destination: 0x02, // GROUND_CONTROL
+        command: 0x04, // FAULT_EVENT
         payload: new Uint8Array(buf),
       });
     }

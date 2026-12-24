@@ -188,16 +188,15 @@ void SteeringParamStore::init() {
 }
 
 void SteeringParamStore::register_handlers() {
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_GET_PARAMETER, &SteeringParamStore::get_parameter_cb, this);
-    deos_register_handler(DEOS_CLASS_CONFIG, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_GET_PARAMETER, &SteeringParamStore::get_parameter_cb, this);
-    deos_register_handler(DEOS_CLASS_CONFIG, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_SET_PARAMETER, &SteeringParamStore::set_parameter_cb, this);
-    deos_register_handler(DEOS_CLASS_CONFIG, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_SAVE_PARAMETERS, &SteeringParamStore::save_parameters_cb, this);
-    deos_register_handler(DEOS_CLASS_CONFIG, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_RESTORE_DEFAULTS, &SteeringParamStore::restore_defaults_cb, this);
+    deos_register_telemetry_handler(DEOS_SERVICE_PARAMETERS, DEOS_CMD_PARAM_READ,
+                                    &SteeringParamStore::param_read_cb, this);
+    deos_register_command_handler(DEOS_SERVICE_PARAMETERS, DEOS_CMD_PARAM_WRITE,
+                                  &SteeringParamStore::param_write_cb, this);
+    /* Async NVS commands reply on k_work completion to avoid blocking CAN RX */
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_PARAMETERS,
+                          DEOS_CMD_PARAM_SAVE, &SteeringParamStore::save_parameters_cb, this);
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_PARAMETERS,
+                          DEOS_CMD_PARAM_RESTORE_DEFAULTS, &SteeringParamStore::restore_defaults_cb, this);
 }
 
 void SteeringParamStore::get_angle_limits(int16_t &out_min_cdeg, int16_t &out_max_cdeg) const {
@@ -207,12 +206,20 @@ void SteeringParamStore::get_angle_limits(int16_t &out_min_cdeg, int16_t &out_ma
     k_mutex_unlock(&cfg_lock_);
 }
 
-int SteeringParamStore::get_parameter_cb(const deos_message_t *msg, void *user_data) {
-    return static_cast<SteeringParamStore *>(user_data)->handle_get_parameter(msg);
+deos_result_t SteeringParamStore::param_read_cb(const deos_message_t *req,
+                                                uint8_t *out_buf,
+                                                uint8_t *out_len,
+                                                void *user_data) {
+    return static_cast<SteeringParamStore *>(user_data)->handle_param_read(req, out_buf, out_len);
 }
 
-int SteeringParamStore::set_parameter_cb(const deos_message_t *msg, void *user_data) {
-    return static_cast<SteeringParamStore *>(user_data)->handle_set_parameter(msg);
+deos_result_t SteeringParamStore::param_write_cb(const deos_message_t *cmd,
+                                                 uint8_t *out_resp_buf,
+                                                 uint8_t *out_resp_len,
+                                                 void *user_data) {
+    ARG_UNUSED(out_resp_buf);
+    ARG_UNUSED(out_resp_len);
+    return static_cast<SteeringParamStore *>(user_data)->handle_param_write(cmd);
 }
 
 int SteeringParamStore::save_parameters_cb(const deos_message_t *msg, void *user_data) {
@@ -271,19 +278,15 @@ void SteeringParamStore::execute_nvs_work() {
     k_mutex_unlock(&cfg_lock_);
 }
 
-int SteeringParamStore::handle_get_parameter(const deos_message_t *msg) {
-    if (is_broadcast_msg(msg)) {
-        return 0;
-    }
-
-    if (msg->payload_len != 2U) {
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
+deos_result_t SteeringParamStore::handle_param_read(const deos_message_t *req,
+                                                    uint8_t *out_buf,
+                                                    uint8_t *out_len) {
+    if (req->payload_len != 2U) {
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    const uint16_t param_id = deos_get_u16_le(&msg->payload[0]);
-    uint8_t resp[6] = {};
-    deos_put_u16_le(&resp[0], param_id);
+    const uint16_t param_id = deos_get_u16_le(&req->payload[0]);
+    deos_put_u16_le(&out_buf[0], param_id);
     uint8_t resp_len = 0U;
 
     const domain::SteeringHwConfig hw = estimator_.get_hw_config();
@@ -301,83 +304,75 @@ int SteeringParamStore::handle_get_parameter(const deos_message_t *msg) {
 
     switch (param_id) {
     case DEOS_PARAM_STEERING_ENCODER_CPR:
-        deos_put_u32_le(&resp[2], hw.encoder_cpr); /* 0 when unconfigured */
+        deos_put_u32_le(&out_buf[2], hw.encoder_cpr); /* 0 when unconfigured */
         resp_len = 6U;
         break;
     case DEOS_PARAM_STEERING_GEARBOX_RATIO:
-        put_f32_le(&resp[2], hw.gearbox_ratio);    /* IEEE-754 NaN when unconfigured */
+        put_f32_le(&out_buf[2], hw.gearbox_ratio);    /* IEEE-754 NaN when unconfigured */
         resp_len = 6U;
         break;
     case DEOS_PARAM_STEERING_RATIO_WEIGHT:
-        put_f32_le(&resp[2], hw.ratio_weight);     /* IEEE-754 NaN when unconfigured */
+        put_f32_le(&out_buf[2], hw.ratio_weight);     /* IEEE-754 NaN when unconfigured */
         resp_len = 6U;
         break;
     case DEOS_PARAM_STEERING_PID_KP:
-        deos_put_u16_le(&resp[2], kp);
+        deos_put_u16_le(&out_buf[2], kp);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_PID_KI:
-        deos_put_u16_le(&resp[2], ki);
+        deos_put_u16_le(&out_buf[2], ki);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_PID_KD:
-        deos_put_u16_le(&resp[2], kd);
+        deos_put_u16_le(&out_buf[2], kd);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_DEADBAND:
-        deos_put_u16_le(&resp[2], db);
+        deos_put_u16_le(&out_buf[2], db);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_MIN_ANGLE:
-        deos_put_i16_le(&resp[2], min_a);
+        deos_put_i16_le(&out_buf[2], min_a);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_MAX_ANGLE:
-        deos_put_i16_le(&resp[2], max_a);
+        deos_put_i16_le(&out_buf[2], max_a);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_CURRENT_LIMIT:
-        deos_put_u16_le(&resp[2], clim);
+        deos_put_u16_le(&out_buf[2], clim);
         resp_len = 4U;
         break;
     case DEOS_PARAM_STEERING_TRACK_TIMEOUT_MS:
-        deos_put_u16_le(&resp[2], tout);
+        deos_put_u16_le(&out_buf[2], tout);
         resp_len = 4U;
         break;
     default:
-        deos_send_response(msg, DEOS_RESULT_UNSUPPORTED, nullptr, 0);
         return DEOS_RESULT_UNSUPPORTED;
     }
 
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, resp, resp_len);
-    return 0;
+    *out_len = resp_len;
+    return DEOS_RESULT_SUCCESS;
 }
 
-int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
-    if (is_broadcast_msg(msg)) {
-        return 0;
-    }
-
-    if (!is_operator_source(msg->source)) {
-        LOG_WRN("SET_PARAMETER rejected from non-operator source 0x%02X", msg->source);
-        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0);
+deos_result_t SteeringParamStore::handle_param_write(const deos_message_t *cmd) {
+    if (!is_operator_source(cmd->source)) {
+        LOG_WRN("PARAM_WRITE rejected from non-operator source 0x%02X", cmd->source);
         return DEOS_RESULT_NOT_ALLOWED;
     }
 
     const deos_state_t cur_state = deos_state_get();
     if (!is_config_write_allowed_in_state(cur_state)) {
-        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0);
         return DEOS_RESULT_NOT_ALLOWED;
     }
 
-    if (msg->payload_len < 4U) {
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
+    if (cmd->payload_len < 4U) {
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    const uint16_t param_id = deos_get_u16_le(&msg->payload[0]);
-    const uint8_t *val_bytes = &msg->payload[2];
-    const uint8_t val_len = static_cast<uint8_t>(msg->payload_len - 2U);
+    const uint16_t param_id = deos_get_u16_le(&cmd->payload[0]);
+    const uint8_t *val_bytes = &cmd->payload[2];
+    const uint8_t val_len = static_cast<uint8_t>(cmd->payload_len - 2U);
 
     domain::SteeringHwConfig hw = estimator_.get_hw_config();
     bool hw_modified = false;
@@ -385,12 +380,10 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     switch (param_id) {
     case DEOS_PARAM_STEERING_ENCODER_CPR: {
         if (val_len != 4U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const uint32_t cpr = deos_get_u32_le(val_bytes);
         if (cpr == 0U) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         hw.encoder_cpr = cpr;
@@ -399,13 +392,11 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_GEARBOX_RATIO: {
         if (val_len != 4U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const float gr = get_f32_le(val_bytes);
         if (!isfinite(gr) ||
             gr < domain::kMinGearboxRatio || gr > domain::kMaxGearboxRatio) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         hw.gearbox_ratio = gr;
@@ -414,13 +405,11 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_RATIO_WEIGHT: {
         if (val_len != 4U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const float w = get_f32_le(val_bytes);
         if (!isfinite(w) ||
             w < domain::kMinRatioWeight || w > domain::kMaxRatioWeight) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         hw.ratio_weight = w;
@@ -432,12 +421,10 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     case DEOS_PARAM_STEERING_PID_KD:
     case DEOS_PARAM_STEERING_DEADBAND: {
         if (val_len != 2U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const uint16_t v = deos_get_u16_le(val_bytes);
         if (param_id == DEOS_PARAM_STEERING_DEADBAND && v > domain::kMaxDeadbandCdeg) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         k_mutex_lock(&cfg_lock_, K_FOREVER);
@@ -460,14 +447,12 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_MIN_ANGLE: {
         if (val_len != 2U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const int16_t v = deos_get_i16_le(val_bytes);
         k_mutex_lock(&cfg_lock_, K_FOREVER);
         if (v < domain::kMinAllowedAngleCdeg || v >= max_angle_cdeg_) {
             k_mutex_unlock(&cfg_lock_);
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         min_angle_cdeg_ = v;
@@ -479,14 +464,12 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_MAX_ANGLE: {
         if (val_len != 2U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const int16_t v = deos_get_i16_le(val_bytes);
         k_mutex_lock(&cfg_lock_, K_FOREVER);
         if (v > domain::kMaxAllowedAngleCdeg || v <= min_angle_cdeg_) {
             k_mutex_unlock(&cfg_lock_);
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         max_angle_cdeg_ = v;
@@ -498,12 +481,10 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_CURRENT_LIMIT: {
         if (val_len != 2U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const uint16_t v = deos_get_u16_le(val_bytes);
         if (v < domain::kMinCurrentLimDa || v > domain::kMaxCurrentLimDa) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         k_mutex_lock(&cfg_lock_, K_FOREVER);
@@ -516,12 +497,10 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
     }
     case DEOS_PARAM_STEERING_TRACK_TIMEOUT_MS: {
         if (val_len != 2U) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         const uint16_t v = deos_get_u16_le(val_bytes);
         if (v < domain::kMinCmdTimeoutMs || v > domain::kMaxCmdTimeoutMs) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
         k_mutex_lock(&cfg_lock_, K_FOREVER);
@@ -533,7 +512,6 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
         break;
     }
     default:
-        deos_send_response(msg, DEOS_RESULT_UNSUPPORTED, nullptr, 0);
         return DEOS_RESULT_UNSUPPORTED;
     }
 
@@ -542,17 +520,14 @@ int SteeringParamStore::handle_set_parameter(const deos_message_t *msg) {
         const int rc = estimator_.set_hw_config(hw, &cpr_mismatch);
         sync_config_faults(cpr_mismatch);
         if (cpr_mismatch) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
             return DEOS_RESULT_INVALID_PARAMETER;
         }
         if (rc == -EINVAL) {
-            deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, nullptr, 0);
             return DEOS_RESULT_OUT_OF_RANGE;
         }
     }
 
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, nullptr, 0);
-    return 0;
+    return DEOS_RESULT_SUCCESS;
 }
 
 int SteeringParamStore::handle_save_parameters(const deos_message_t *msg) {

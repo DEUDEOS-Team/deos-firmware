@@ -50,9 +50,9 @@ static K_MUTEX_DEFINE(fault_sweep_lock);
 
 /*
  * All queryable DEOS vehicle nodes on the CAN-FD bus (and main_node-hosted IMU).
- * Per ICD_Fault_Management (GET_FAULTS 0x02), each node only answers unicast
+ * Per ICD_Fault_Management (v2.0 FAULTS 0x01), each node only answers unicast
  * requests addressed to its own node_id, so an all-node command fans out one
- * unicast REQUEST / DIAGNOSTIC (0x06) / GET_FAULTS (0x02) per node.
+ * unicast REQUEST / DIAGNOSTIC (0x01) / FAULTS (0x01) per node.
  */
 static const deos_node_id_t fault_sweep_targets[] = {
     DEOS_NODE_MAIN_STM32,
@@ -232,7 +232,7 @@ static int send_get_faults_request(deos_node_id_t target)
     req_msg.source = DIAG_LOCAL_NODE_ID;
     req_msg.version = DEOS_PROTOCOL_VERSION;
     req_msg.sequence = (uint8_t)(atomic_inc(&local_tx_seq) & 0xFF);
-    req_msg.command = DEOS_CMD_DIAG_GET_FAULTS;
+    req_msg.command = DEOS_CMD_DIAG_FAULTS;
     req_msg.payload_len = 0;
 
     return send_deos_message_can(&req_msg);
@@ -320,9 +320,9 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
 
     if (msg->source == DEOS_NODE_IMU &&
         msg->message_class == DEOS_CLASS_STATUS &&
-        msg->service == DEOS_SERVICE_SENSORS &&
-        msg->command == DEOS_CMD_SENSOR_IMU_DATA &&
-        msg->payload_len >= sizeof(struct deos_sensor_imu_payload))
+        msg->service == DEOS_SERVICE_IMU &&
+        msg->command == DEOS_CMD_IMU_ALL_DATA &&
+        msg->payload_len >= sizeof(struct deos_imu_all_payload))
     {
         int16_t accel_x = deos_get_i16_le(&msg->payload[0]);
         int16_t accel_y = deos_get_i16_le(&msg->payload[2]);
@@ -336,21 +336,25 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
 
         int ax = abs_i16(accel_x), ay = abs_i16(accel_y), az = abs_i16(accel_z);
         int gx = abs_i16(gyro_x),  gy = abs_i16(gyro_y),  gz = abs_i16(gyro_z);
+        int mx = abs_i16(mag_x),   my = abs_i16(mag_y),   mz = abs_i16(mag_z);
 
         LOG_INF("IMU | ACC=(%s%d.%02d,%s%d.%02d,%s%d.%02d)m/s2 "
-                "GYRO=(%s%d.%02d,%s%d.%02d,%s%d.%02d)dps MAG=(%d,%d,%d)uT",
+                "GYRO=(%s%d.%02d,%s%d.%02d,%s%d.%02d)dps "
+                "MAG=(%s%d.%d,%s%d.%d,%s%d.%d)uT",
                 sign_i16(accel_x), ax / 100, ax % 100,
                 sign_i16(accel_y), ay / 100, ay % 100,
                 sign_i16(accel_z), az / 100, az % 100,
                 sign_i16(gyro_x),  gx / 100, gx % 100,
                 sign_i16(gyro_y),  gy / 100, gy % 100,
                 sign_i16(gyro_z),  gz / 100, gz % 100,
-                (int)mag_x, (int)mag_y, (int)mag_z);
+                sign_i16(mag_x),   mx / 10,  mx % 10,
+                sign_i16(mag_y),   my / 10,  my % 10,
+                sign_i16(mag_z),   mz / 10,  mz % 10);
         return;
     }
 
     if (msg->service == DEOS_SERVICE_DIAGNOSTIC &&
-        msg->command == DEOS_CMD_DIAG_GET_FAULTS &&
+        (msg->command == DEOS_CMD_DIAG_FAULTS || msg->command == DEOS_CMD_DIAG_FAULT_EVENT) &&
         msg->payload_len >= sizeof(struct deos_diagnostic_fault_payload))
     {
         uint16_t fault_id = deos_get_u16_le(&msg->payload[0]);
@@ -519,20 +523,20 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
 
                         if (msg.message_class == DEOS_CLASS_REQUEST &&
                             msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                            msg.command == DEOS_CMD_DIAG_GET_FAULTS &&
+                            msg.command == DEOS_CMD_DIAG_FAULTS &&
                             (msg.destination == DEOS_NODE_CAN_BROADCAST ||
                              msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
                              msg.destination == DIAG_LOCAL_NODE_ID))
                         {
                             /*
-                             * On-command all-node fault sweep: expand broadcast GET_FAULTS
-                             * into staggered unicast GET_FAULTS requests per ICD_Fault_Management.
+                             * On-command all-node fault sweep: expand broadcast FAULTS
+                             * into staggered unicast FAULTS requests per ICD_Fault_Management.
                              */
                             trigger_fault_sweep_all();
                         }
                         else if (msg.message_class == DEOS_CLASS_REQUEST &&
                                  msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                                 msg.command == DEOS_CMD_DIAG_GET_FAULTS)
+                                 msg.command == DEOS_CMD_DIAG_FAULTS)
                         {
                             /* On-command single-node GET_FAULTS (normalize source to DIAG_TOOL & mirror) */
                             msg.source = DIAG_LOCAL_NODE_ID;

@@ -108,20 +108,20 @@ constexpr int16_t scale_itg3205_001degs(int16_t raw) {
     return clamp_i16(rounded);
 }
 
-/* HMC5883L ±1.3 Ga: 1090 LSB/Ga = 10.9 LSB/uT -> 10 / 109 uT per LSB */
-constexpr int16_t scale_hmc5883l_ut(int16_t raw) {
+/* HMC5883L ±1.3 Ga: 1090 LSB/Ga = 1.09 LSB/(0.1 uT) -> 100 / 109 (0.1 uT per LSB) */
+constexpr int16_t scale_hmc5883l_01ut(int16_t raw) {
     if (raw == kHmc5883lOverflowVal) {
         return 0;
     }
-    const int32_t num = static_cast<int32_t>(raw) * 10;
+    const int32_t num = static_cast<int32_t>(raw) * 100;
     const int32_t rounded = (num >= 0) ? (num + 54) / 109 : (num - 54) / 109;
     return clamp_i16(rounded);
 }
 
-/* QMC5883L ±2 G: 12000 LSB/G = 120 LSB/uT -> 1 / 120 uT per LSB */
-constexpr int16_t scale_qmc5883l_ut(int16_t raw) {
+/* QMC5883L ±2 G: 12000 LSB/G = 12 LSB/(0.1 uT) -> 1 / 12 (0.1 uT per LSB) */
+constexpr int16_t scale_qmc5883l_01ut(int16_t raw) {
     const int32_t v = static_cast<int32_t>(raw);
-    const int32_t rounded = (v >= 0) ? (v + 60) / 120 : (v - 60) / 120;
+    const int32_t rounded = (v >= 0) ? (v + 6) / 12 : (v - 6) / 12;
     return clamp_i16(rounded);
 }
 
@@ -366,9 +366,9 @@ int Gy85Driver::read_magnetometer(int16_t &mx, int16_t &my, int16_t &mz) {
             return rc;
         }
         /* HMC5883L register layout is strictly X, Z, Y (big-endian) */
-        mx = scale_hmc5883l_ut(decode_be16(buf[0], buf[1]));
-        mz = scale_hmc5883l_ut(decode_be16(buf[2], buf[3]));
-        my = scale_hmc5883l_ut(decode_be16(buf[4], buf[5]));
+        mx = scale_hmc5883l_01ut(decode_be16(buf[0], buf[1]));
+        mz = scale_hmc5883l_01ut(decode_be16(buf[2], buf[3]));
+        my = scale_hmc5883l_01ut(decode_be16(buf[4], buf[5]));
         return 0;
     }
 
@@ -379,9 +379,9 @@ int Gy85Driver::read_magnetometer(int16_t &mx, int16_t &my, int16_t &mz) {
             return rc;
         }
         /* QMC5883L register layout is X, Y, Z (little-endian) */
-        mx = scale_qmc5883l_ut(decode_le16(buf[0], buf[1]));
-        my = scale_qmc5883l_ut(decode_le16(buf[2], buf[3]));
-        mz = scale_qmc5883l_ut(decode_le16(buf[4], buf[5]));
+        mx = scale_qmc5883l_01ut(decode_le16(buf[0], buf[1]));
+        my = scale_qmc5883l_01ut(decode_le16(buf[2], buf[3]));
+        mz = scale_qmc5883l_01ut(decode_le16(buf[4], buf[5]));
         return 0;
     }
 
@@ -403,7 +403,7 @@ void Gy85Driver::try_recover_bus_locked(int64_t now_ms) {
     (void)init_locked(false);
 }
 
-int Gy85Driver::read_sample(struct deos_sensor_imu_payload &out) {
+int Gy85Driver::read_sample(struct deos_imu_all_payload &out) {
     memset(&out, 0, sizeof(out));
 
     k_mutex_lock(&io_lock_, K_FOREVER);
@@ -417,7 +417,7 @@ int Gy85Driver::read_sample(struct deos_sensor_imu_payload &out) {
         }
     }
 
-    struct deos_sensor_imu_payload sample = {};
+    struct deos_imu_all_payload sample = {};
     int16_t ax = 0, ay = 0, az = 0;
     int16_t gx = 0, gy = 0, gz = 0;
     int rc = read_adxl345(ax, ay, az);

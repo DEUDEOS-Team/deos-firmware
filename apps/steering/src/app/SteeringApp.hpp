@@ -49,8 +49,6 @@ private:
     static constexpr uint8_t  kCalDebounceTicks    = 3U;  /* 30 ms stable Hall index dwell */
     static constexpr int64_t  kCalMaxStepCounts    = 8;   /* Low-speed / stationary guard per 10 ms */
 
-    static bool is_broadcast_msg(const deos_message_t *msg);
-
     /* DEOS State Callbacks */
     static int state_validate_cb(deos_state_t current_state,
                                  deos_state_t requested_state,
@@ -62,12 +60,14 @@ private:
                                 bool from_global_broadcast,
                                 void *ctx);
 
-    /* Functional Motion & Steering Command Handlers */
+    /* Functional Motion (SETPOINT) & Steering Telemetry Handlers */
     static int motion_cmd_vel_cb(const deos_message_t *msg, void *user_data);
-    static int motion_set_angular_vel_cb(const deos_message_t *msg, void *user_data);
-    static int set_target_angle_cb(const deos_message_t *msg, void *user_data);
-    static int set_mode_cb(const deos_message_t *msg, void *user_data);
-    static int get_status_cb(const deos_message_t *msg, void *user_data);
+    static int motion_angular_vel_cb(const deos_message_t *msg, void *user_data);
+    static int motion_steering_angle_cb(const deos_message_t *msg, void *user_data);
+    static deos_result_t steering_status_cb(const deos_message_t *req,
+                                            uint8_t *out_buf,
+                                            uint8_t *out_len,
+                                            void *user_data);
 
     /* STEERING_ZERO_CENTER Calibration Routine Callbacks (RAM-only, #22) */
     static int cal_start_cb(const struct deos_calibration_start_payload *req,
@@ -88,10 +88,11 @@ private:
                           bool from_global_broadcast);
 
     int handle_motion_cmd_vel(const deos_message_t *msg);
-    int handle_motion_set_angular_vel(const deos_message_t *msg);
-    int handle_set_target_angle(const deos_message_t *msg);
-    int handle_set_mode(const deos_message_t *msg);
-    int handle_get_status(const deos_message_t *msg);
+    int handle_motion_angular_vel(const deos_message_t *msg);
+    int handle_motion_steering_angle(const deos_message_t *msg);
+    deos_result_t handle_steering_status(const deos_message_t *req,
+                                         uint8_t *out_buf,
+                                         uint8_t *out_len);
 
     domain::SteeringPositionEstimator &estimator_;
     domain::SteeringController &controller_;
@@ -106,7 +107,6 @@ private:
     atomic_t unconfigured_arm_attempt_{ATOMIC_INIT(0)};
     bool enc_runtime_fault_latched_{false};
     bool hall_runtime_fault_latched_{false};
-    uint8_t steering_mode_{0U};
     int16_t chassis_yaw_rate_{0};
     int16_t last_cmd_linear_x_mm_s_{0};
     int16_t last_cmd_angular_z_mrad_s_{0};

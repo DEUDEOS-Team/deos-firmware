@@ -2,11 +2,11 @@
  * DEOS Firmware - Traction ECU Application
  * 
  * Target Node: DEOS_NODE_TRACTION (0x10)
- * Primary Service: DEOS_SERVICE_TRACTION (0x01)
+ * Primary Service: DEOS_SERVICE_TRACTION (0x05)
  * Hardware Platform: STM32H5 (NUCLEO-H563ZI)
  *
- * Implements full CAN-FD bidirectional test capabilities with the Main Router (0x03)
- * compliant with DOC-ICD-NODE-TRAC-008 and DOC-ICD-TRP-CANFD-005.
+ * Implements full CAN-FD bidirectional test capabilities with the Main Router (0x01)
+ * compliant with DEOS Protocol v2.0 (0x20).
  */
 
 #include <zephyr/kernel.h>
@@ -38,7 +38,7 @@ static int16_t      g_target_angular_z = 0;   /* 0.001 rad/s (mrad/s, signed: + 
 static int16_t      g_target_accel = 0;       /* 0.01 m/s^2 */
 static uint16_t     g_torque_limit = 10000;   /* 100.00% */
 static int16_t      g_simulated_speed = 0;    /* 0.001 m/s (mm/s, signed) */
-static uint16_t     g_motor_current = 0;      /* 0.1 A */
+static int16_t      g_motor_current = 0;      /* 0.1 A (signed: <0 regen) */
 static int16_t      g_inverter_temp = 320;    /* 32.0 degC */
 static int16_t      g_motor_temp = 350;       /* 35.0 degC */
 static uint8_t      g_wheel_slip = 0;         /* 0: Normal */
@@ -71,13 +71,6 @@ static const char *state_to_str(deos_state_t s)
         case DEOS_STATE_FAULT:       return "FAULT (0x06)";
         default:                     return "UNKNOWN";
     }
-}
-
-static bool is_broadcast_msg(const deos_message_t *msg)
-{
-    return (msg == NULL ||
-            msg->destination == DEOS_NODE_CAN_BROADCAST ||
-            msg->destination == DEOS_NODE_GLOBAL_BROADCAST);
 }
 
 static int leds_init(void)
@@ -159,21 +152,23 @@ static void leds_update(deos_state_t current_state, uint32_t ms_counter)
 /* ========================================================================= */
 
 /**
- * @brief Handles PONG responses received from other nodes (e.g. Main Router).
+ * @brief Handles PING responses (DEOS_CLASS_RESPONSE on DEOS_CMD_SYSTEM_PING).
  */
-static int handle_pong(const deos_message_t *msg, void *user_data)
+static int handle_ping_response(const deos_message_t *msg, void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
 
     uint32_t ping_id = 0;
-    if (msg->payload_len >= sizeof(uint32_t)) {
-        ping_id = deos_get_u32_le(msg->payload);
+    uint8_t result = DEOS_RESULT_INTERNAL_ERROR;
+    if (msg->payload_len >= (1U + sizeof(uint32_t))) {
+        result = msg->payload[0];
+        ping_id = deos_get_u32_le(&msg->payload[1]);
     }
 
     LOG_INF("================================================================");
-    LOG_INF(">>> [RX PONG] Verified CAN-FD round-trip with Node 0x%02X! <<<", msg->source);
-    LOG_INF("    Ping ID: %u | Wire Seq: %u", ping_id, msg->sequence);
+    LOG_INF(">>> [RX PING RESPONSE] Verified CAN-FD round-trip with Node 0x%02X! <<<", msg->source);
+    LOG_INF("    Result: 0x%02X | Ping ID: %u | Wire Seq: %u", result, ping_id, msg->sequence);
     LOG_INF("================================================================");
     return 0;
 }
@@ -228,7 +223,7 @@ static void traction_state_change_cb(deos_state_t old_state,
 }
 
 /**
- * @brief Handles unified DEOS_SERVICE_MOTION / CMD_VEL (0x01) command.
+ * @brief Handles unified DEOS_SERVICE_MOTION / CMD_VEL (0x01) SETPOINT stream.
  */
 static int handle_motion_cmd_vel(const deos_message_t *msg, void *user_data)
 {
@@ -237,19 +232,13 @@ static int handle_motion_cmd_vel(const deos_message_t *msg, void *user_data)
 
     deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE && cur_state != DEOS_STATE_READY) {
-        LOG_WRN("MOTION CMD_VEL rejected: Traction is in %s", state_to_str(cur_state));
-        if (!is_broadcast_msg(msg)) {
-            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
-        }
-        return DEOS_RESULT_NOT_ALLOWED;
+        LOG_WRN("MOTION CMD_VEL ignored: Traction is in %s", state_to_str(cur_state));
+        return 0;
     }
 
     if (msg->payload_len != sizeof(struct deos_motion_cmd_vel_payload)) {
         LOG_WRN("Invalid MOTION CMD_VEL payload length: %u", msg->payload_len);
-        if (!is_broadcast_msg(msg)) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
-        }
-        return DEOS_RESULT_INVALID_PARAMETER;
+        return -EINVAL;
     }
 
     g_target_speed     = deos_get_i16_le(&msg->payload[0]);
@@ -262,106 +251,108 @@ static int handle_motion_cmd_vel(const deos_message_t *msg, void *user_data)
             (g_target_angular_z < 0) ? "-" : "",
             abs((int)g_target_angular_z) / 1000, abs((int)g_target_angular_z) % 1000);
 
-    if (!is_broadcast_msg(msg)) {
-        deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
-        g_tx_count++;
-    }
     return 0;
 }
 
 /**
- * @brief Handles DEOS_SERVICE_MOTION / SET_LINEAR_VEL (0x02) single-axis command.
+ * @brief Handles DEOS_SERVICE_MOTION / LINEAR_VEL (0x02) single-axis SETPOINT.
  */
-static int handle_motion_set_linear_vel(const deos_message_t *msg, void *user_data)
+static int handle_motion_linear_vel(const deos_message_t *msg, void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
 
     deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE && cur_state != DEOS_STATE_READY) {
-        LOG_WRN("MOTION SET_LINEAR_VEL rejected: Traction is in %s", state_to_str(cur_state));
-        if (!is_broadcast_msg(msg)) {
-            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
-        }
-        return DEOS_RESULT_NOT_ALLOWED;
+        LOG_WRN("MOTION LINEAR_VEL ignored: Traction is in %s", state_to_str(cur_state));
+        return 0;
     }
 
     if (msg->payload_len != sizeof(struct deos_motion_linear_vel_payload)) {
-        LOG_WRN("Invalid MOTION SET_LINEAR_VEL payload length: %u", msg->payload_len);
-        if (!is_broadcast_msg(msg)) {
-            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
-        }
-        return DEOS_RESULT_INVALID_PARAMETER;
+        LOG_WRN("Invalid MOTION LINEAR_VEL payload length: %u", msg->payload_len);
+        return -EINVAL;
     }
 
     g_target_speed = deos_get_i16_le(&msg->payload[0]);
     g_target_accel = deos_get_i16_le(&msg->payload[2]);
 
-    LOG_INF(">>> [RX MOTION SET_LINEAR_VEL] from Node 0x%02X: linear_x=%s%d.%03d m/s, accel=%s%d.%02d m/s^2",
+    LOG_INF(">>> [RX MOTION LINEAR_VEL] from Node 0x%02X: linear_x=%s%d.%03d m/s, accel=%s%d.%02d m/s^2",
             msg->source,
             (g_target_speed < 0) ? "-" : "",
             abs((int)g_target_speed) / 1000, abs((int)g_target_speed) % 1000,
             (g_target_accel < 0) ? "-" : "",
             abs((int)g_target_accel) / 100, abs((int)g_target_accel) % 100);
 
-    if (!is_broadcast_msg(msg)) {
-        deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
-        g_tx_count++;
-    }
     return 0;
 }
 
 /**
- * @brief Handles SET_TORQUE_LIMIT command (DOC-ICD-NODE-TRAC-008 Section 1.1).
+ * @brief Handles SET_TORQUE_LIMIT command (compile-time enforced response).
  */
-static int handle_set_torque_limit(const deos_message_t *msg, void *user_data)
+static deos_result_t handle_set_torque_limit(const deos_message_t *msg,
+                                             uint8_t *out_resp_buf,
+                                             uint8_t *out_resp_len,
+                                             void *user_data)
 {
+    ARG_UNUSED(out_resp_buf);
+    ARG_UNUSED(out_resp_len);
     ARG_UNUSED(user_data);
     g_rx_count++;
 
-    if (msg->payload_len < sizeof(struct deos_traction_torque_limit_payload)) {
+    if (msg->payload_len != sizeof(struct deos_traction_torque_limit_payload)) {
         LOG_WRN("Invalid SET_TORQUE_LIMIT payload length: %d", msg->payload_len);
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    const struct deos_traction_torque_limit_payload *cmd =
-        (const struct deos_traction_torque_limit_payload *)msg->payload;
+    uint16_t limit = deos_get_u16_le(msg->payload);
+    if (limit > 10000U) {
+        return DEOS_RESULT_OUT_OF_RANGE;
+    }
 
-    g_torque_limit = cmd->torque_limit;
+    g_torque_limit = limit;
     LOG_INF(">>> [RX SET_TORQUE_LIMIT] from Node 0x%02X: Limit = %u.%02u %%",
             msg->source, g_torque_limit / 100, g_torque_limit % 100);
 
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
     g_tx_count++;
-    return 0;
+    return DEOS_RESULT_SUCCESS;
 }
 
 /**
- * @brief Handles GET_STATUS telemetry request (DOC-ICD-NODE-TRAC-008 Section 1.2).
+ * @brief Telemetry provider for TRACTION / STATUS (0x01) (REQUEST & SUBSCRIBE).
  */
-static int handle_get_status(const deos_message_t *msg, void *user_data)
+static deos_result_t handle_traction_status(const deos_message_t *req,
+                                            uint8_t *out_buf,
+                                            uint8_t *out_len,
+                                            void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
 
-    struct deos_traction_status_payload status;
-    status.current_speed = g_simulated_speed;
-    status.motor_current = g_motor_current;
-    status.inverter_temp = g_inverter_temp;
-    status.motor_temp = g_motor_temp;
-    status.reserved = 0;
-    status.wheel_slip_state = g_wheel_slip;
+    uint8_t flags = 0U;
+    if (g_wheel_slip != 0U) {
+        flags |= DEOS_TRACTION_FLAG_WHEEL_SLIP;
+    }
+    if (g_torque_limit < 10000U) {
+        flags |= DEOS_TRACTION_FLAG_TORQUE_LIMITED;
+    }
 
-    LOG_INF(">>> [RX GET_STATUS] from Node 0x%02X -> Responding with telemetry (Speed: %s%d.%03d m/s, Curr: %u.%01u A)",
-            msg->source,
-            (status.current_speed < 0) ? "-" : "",
-            abs((int)status.current_speed) / 1000, abs((int)status.current_speed) % 1000,
-            status.motor_current / 10, status.motor_current % 10);
+    deos_put_i16_le(&out_buf[0], g_simulated_speed);
+    deos_put_i16_le(&out_buf[2], g_motor_current);
+    deos_put_i16_le(&out_buf[4], g_inverter_temp);
+    deos_put_i16_le(&out_buf[6], g_motor_temp);
+    out_buf[8] = flags;
+    out_buf[9] = (uint8_t)(g_torque_limit / 100U);
+    *out_len = (uint8_t)sizeof(struct deos_traction_status_payload);
 
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
+    LOG_DBG(">>> [TRACTION STATUS] to Node 0x%02X (Speed: %s%d.%03d m/s, Curr: %s%d.%01d A)",
+            req->source,
+            (g_simulated_speed < 0) ? "-" : "",
+            abs((int)g_simulated_speed) / 1000, abs((int)g_simulated_speed) % 1000,
+            (g_motor_current < 0) ? "-" : "",
+            abs((int)g_motor_current) / 10, abs((int)g_motor_current) % 10);
+
     g_tx_count++;
-    return 0;
+    return DEOS_RESULT_SUCCESS;
 }
 
 /**
@@ -603,20 +594,22 @@ int main(void)
     deos_vehicle_configure_topology();
     deos_state_set_callbacks(NULL, traction_state_change_cb, NULL);
 
-    deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
-                          DEOS_CMD_SYSTEM_PONG, handle_pong, NULL);
-    deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
+    deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_SYSTEM,
+                          DEOS_CMD_SYSTEM_PING, handle_ping_response, NULL);
+    deos_register_handler(DEOS_CLASS_STATUS, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_HEARTBEAT, handle_heartbeat, NULL);
 
-    /* Unified Motion & Traction Functional Handlers */
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+    /* Unified Motion (SETPOINT) & Traction Functional Handlers */
+    deos_register_handler(DEOS_CLASS_SETPOINT, DEOS_SERVICE_MOTION,
                           DEOS_CMD_MOTION_CMD_VEL, handle_motion_cmd_vel, NULL);
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
-                          DEOS_CMD_MOTION_SET_LINEAR_VEL, handle_motion_set_linear_vel, NULL);
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_TRACTION,
-                          DEOS_CMD_TRACTION_SET_TORQUE_LIMIT, handle_set_torque_limit, NULL);
-    deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_TRACTION,
-                          DEOS_CMD_TRACTION_GET_STATUS, handle_get_status, NULL);
+    deos_register_handler(DEOS_CLASS_SETPOINT, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_LINEAR_VEL, handle_motion_linear_vel, NULL);
+    deos_register_command_handler(DEOS_SERVICE_TRACTION,
+                                  DEOS_CMD_TRACTION_SET_TORQUE_LIMIT,
+                                  handle_set_torque_limit, NULL);
+    deos_register_telemetry_handler(DEOS_SERVICE_TRACTION,
+                                    DEOS_CMD_TRACTION_STATUS,
+                                    handle_traction_status, NULL);
 
     /* Cross-Node Broadcast Listeners (e.g. from Main Router) */
     deos_register_handler(DEOS_CLASS_STATUS, DEOS_SERVICE_LIGHTING,

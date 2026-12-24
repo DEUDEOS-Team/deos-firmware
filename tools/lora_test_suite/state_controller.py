@@ -9,23 +9,25 @@ def tprint(*args, **kwargs):
     msg = " ".join(map(str, args))
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] {msg}", **kwargs)
 
-# DEOS Node IDs
+# DEOS Protocol v2.0 (0x20) Constants
+DEOS_PROTOCOL_VERSION = 0x20
+DEOS_NODE_MAIN_STM32 = 0x01
 DEOS_NODE_GROUND_CONTROL = 0x02
-DEOS_NODE_MAIN_STM32 = 0x03
 
 # DEOS Message Priorities
 DEOS_PRIO_CONTROL = 2
 
 # DEOS Message Classes
 DEOS_CLASS_COMMAND = 0x01
+DEOS_CLASS_STATUS = 0x03
 DEOS_CLASS_RESPONSE = 0x05
 
 # DEOS Services
 DEOS_SERVICE_SYSTEM = 0x00
 
-# DEOS SYSTEM Commands
-DEOS_CMD_SYSTEM_SET_STATE = 0x02
-DEOS_CMD_SYSTEM_HEARTBEAT = 0x07
+# DEOS SYSTEM Commands (v2.0 Pattern A)
+DEOS_CMD_SYSTEM_STATE = 0x01
+DEOS_CMD_SYSTEM_HEARTBEAT = 0x04
 
 # State Definitions (from deos_icd.h)
 DEOS_STATE_INIT = 0x00
@@ -93,8 +95,8 @@ class DeosStateController:
     def set_state(self, dest_node, target_state):
         payload = struct.pack('<B', target_state) # 1 byte state
         header = struct.pack('<BBBBBBBBB',
-            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_CONTROL, 0x11,
-            DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+            dest_node, DEOS_NODE_GROUND_CONTROL, DEOS_PRIO_CONTROL, DEOS_PROTOCOL_VERSION,
+            DEOS_CLASS_COMMAND, DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_STATE,
             self.seq, len(payload)
         )
         self.seq = (self.seq + 1) & 0xFF
@@ -165,13 +167,13 @@ class DeosStateController:
                 # Ama anlik izlemek guzeldir:
                 tprint(f"[HEARTBEAT] Node 0x{src:02X} -> State: {state_name} (0x{current_state:02X})")
                 
-            elif msg_class == DEOS_CLASS_COMMAND and cmd == DEOS_CMD_SYSTEM_SET_STATE:
+            elif msg_class == DEOS_CLASS_COMMAND and cmd == DEOS_CMD_SYSTEM_STATE:
                 if len(msg_payload) >= 1:
                     new_state = msg_payload[0]
                     state_name = STATE_NAMES.get(new_state, "BILINMIYOR")
                     tprint(f"[BROADCAST] Node 0x{src:02X} yeni duruma gecti: {state_name} (0x{new_state:02X})")
                 
-            elif msg_class == DEOS_CLASS_RESPONSE and cmd == DEOS_CMD_SYSTEM_SET_STATE:
+            elif msg_class == DEOS_CLASS_RESPONSE and cmd == DEOS_CMD_SYSTEM_STATE:
                 if len(msg_payload) >= 1:
                     result = msg_payload[0]
                     res_str = "SUCCESS" if result == 0 else f"ERROR ({result})"

@@ -59,7 +59,6 @@ private:
     static deos_mode_t current_mode();
     static bool is_emergency_fault_state_cmd(const deos_message_t &msg);
     static bool is_safe_state_cmd(const deos_message_t &msg);
-    static bool is_parameter_write_cmd(uint8_t command);
     static bool is_calibration_write_cmd(uint8_t command);
     static const char *role_name(Role role);
 

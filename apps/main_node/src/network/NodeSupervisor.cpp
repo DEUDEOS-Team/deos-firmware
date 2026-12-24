@@ -46,10 +46,10 @@ void NodeSupervisor::init(const IVehicleModeProvider &mode_provider) {
     }
     k_mutex_unlock(&lock_);
 
-    deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
+    deos_register_handler(DEOS_CLASS_STATUS, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_HEARTBEAT, heartbeat_rx_cb, this);
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_SYSTEM,
-                          DEOS_CMD_SYSTEM_GET_STATE, get_state_resp_rx_cb, this);
+                          DEOS_CMD_SYSTEM_STATE, get_state_resp_rx_cb, this);
     deos_register_handler(DEOS_CLASS_RESPONSE, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_SUBSCRIBE, subscribe_resp_rx_cb, this);
 }
@@ -117,9 +117,9 @@ const EcuSession *NodeSupervisor::find_session_locked(deos_node_id_t node_id) co
 
 void NodeSupervisor::send_get_state(deos_node_id_t node_id) {
     int ret = deos_send(node_id, DEOS_PRIO_NETWORK, DEOS_CLASS_REQUEST,
-                        DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_GET_STATE, nullptr, 0);
+                        DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_STATE, nullptr, 0);
     if (ret != 0) {
-        LOG_WRN("Failed to send GET_STATE to %s (0x%02X): %d",
+        LOG_WRN("Failed to send STATE request to %s (0x%02X): %d",
                 deos_node_name(node_id), node_id, ret);
     }
 }
@@ -143,7 +143,7 @@ void NodeSupervisor::send_state_enforcement(deos_node_id_t node_id, deos_state_t
                                : DEOS_PRIO_CRITICAL_CONTROL;
     uint8_t state_byte = static_cast<uint8_t>(target_state);
     int ret = deos_send(node_id, prio, DEOS_CLASS_COMMAND,
-                        DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_SET_STATE,
+                        DEOS_SERVICE_SYSTEM, DEOS_CMD_SYSTEM_STATE,
                         &state_byte, sizeof(state_byte));
     if (ret != 0) {
         LOG_WRN("Failed to enforce state %s on %s (0x%02X): %d",
