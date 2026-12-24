@@ -110,12 +110,12 @@ void SteeringParamStore::sync_config_faults(bool cpr_mismatch) {
     if (cpr_mismatch) {
         deos_dtc_raise(STEERING_FAULT_CPR_MISMATCH, DEOS_DTC_SEVERITY_ERROR);
     } else {
-        deos_dtc_clear(STEERING_FAULT_CPR_MISMATCH);
+        deos_dtc_set_inactive(STEERING_FAULT_CPR_MISMATCH);
     }
 
     if (estimator_.is_configured()) {
         if (!cpr_mismatch) {
-            deos_dtc_clear(DEOS_DTC_INVALID_CONFIGURATION);
+            deos_dtc_set_inactive(DEOS_DTC_INVALID_CONFIGURATION);
         }
     } else {
         deos_dtc_raise(DEOS_DTC_INVALID_CONFIGURATION, DEOS_DTC_SEVERITY_ERROR);
@@ -128,6 +128,7 @@ void SteeringParamStore::init() {
     const int st_rc = deos_storage_init();
     if (st_rc != 0) {
         LOG_WRN("Steering NVS storage init returned %d", st_rc);
+        deos_dtc_raise(DEOS_DTC_LOCAL_STORAGE_ERROR, DEOS_DTC_SEVERITY_ERROR);
     }
 
     /* Clean up any legacy NVS record left under the routine ID from earlier WIP (#22) */
@@ -254,9 +255,9 @@ void SteeringParamStore::execute_nvs_work() {
             deos_dtc_raise(DEOS_DTC_LOCAL_STORAGE_ERROR, DEOS_DTC_SEVERITY_ERROR);
             deos_send_response(&req, DEOS_RESULT_INTERNAL_ERROR, nullptr, 0);
         } else {
-            deos_dtc_clear(DEOS_DTC_LOCAL_STORAGE_ERROR);
-            deos_dtc_clear(DEOS_DTC_INVALID_CONFIGURATION);
-            deos_dtc_clear(DEOS_DTC_CAL_DATA_CORRUPT);
+            deos_dtc_set_inactive(DEOS_DTC_LOCAL_STORAGE_ERROR);
+            deos_dtc_set_inactive(DEOS_DTC_INVALID_CONFIGURATION);
+            deos_dtc_set_inactive(DEOS_DTC_CAL_DATA_CORRUPT);
             LOG_INF("Saved GCS steering parameters (v2) to NVS (CPR=%u)", cfg.hw.encoder_cpr);
             deos_send_response(&req, DEOS_RESULT_SUCCESS, nullptr, 0);
         }

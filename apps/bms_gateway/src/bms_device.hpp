@@ -18,9 +18,9 @@ struct DeosBmsStatus {
 /**
  * @brief Thread-safe logical DEOS BMS node backed by one physical Daly BMS.
  *
- * Encapsulates cached telemetry, pending requester tracking, boot-grace comm
- * supervision, and edge-triggered alarm fault management under a mutex while
- * ensuring all DEOS network/fault emissions occur outside the lock.
+ * Encapsulates cached telemetry, boot-grace comm supervision, cell imbalance
+ * & measurement sanity diagnostics, and edge-triggered alarm DTC management
+ * under a mutex while ensuring all DEOS network/DTC emissions occur outside the lock.
  */
 class BmsDevice {
 public:
@@ -38,32 +38,24 @@ public:
     int validateStateTransition(deos_state_t current_state, deos_state_t requested_state) const;
     DeosBmsStatus getStatusSnapshot() const;
 
-    void setPendingStatusRequester(deos_node_id_t requester);
-    void setPendingCellsRequester(deos_node_id_t requester);
-    void setPendingTempsRequester(deos_node_id_t requester);
-    void setPendingBalancingRequester(deos_node_id_t requester);
-
     /**
      * @brief Evaluate Daly link health after boot grace window; raises/clears
-     *        gateway & logical-node comm faults outside the device lock.
+     *        gateway & logical-node comm DTCs outside the device lock.
      */
     void checkCommStatus(int64_t now_ms, int64_t start_time_ms);
 
-    /**
-     * @brief Update cached state from parsed Daly frames.
-     * @return Pending requester node ID to notify immediately, or DEOS_NODE_INVALID.
-     */
-    deos_node_id_t updatePackStatus(const DalyPackInfo &info);
-    deos_node_id_t updateMinMaxTemp(const DalyMinMaxTemp &info);
-    deos_node_id_t updateCellStatus(const DalyCellInfo &info);
-    deos_node_id_t updateCellTemps(const DalyCellTemps &info);
+    void updatePackStatus(const DalyPackInfo &info);
+    void updateMinMaxTemp(const DalyMinMaxTemp &info);
+    void updateCellStatus(const DalyCellInfo &info);
+    void updateCellTemps(const DalyCellTemps &info);
     void updateBalancingState(const DalyBalancingState &info);
-    deos_node_id_t updateBalancingCells(const DalyBalancingCells &info);
+    void updateBalancingCells(const DalyBalancingCells &info);
     void updateAlarms(const DalyAlarmInfo &info);
 
 private:
     bool markRxLocked(int64_t now_ms);
     void promoteToStandbyIfInit();
+    void updateInvalidMeasDtc(bool invalid);
 
     const deos_node_id_t deos_node_id_;
     const uint8_t daly_board_number_;
@@ -72,11 +64,8 @@ private:
     bool ever_seen_ = false;
     int64_t last_rx_ms_ = 0;
     bool comm_fault_raised_ = false;
+    bool imbalance_active_ = false;
+    bool invalid_meas_active_ = false;
     uint8_t active_alarms_mask_ = 0U;
     DeosBmsStatus status_{};
-
-    deos_node_id_t pending_status_requester_    = DEOS_NODE_INVALID;
-    deos_node_id_t pending_cells_requester_     = DEOS_NODE_INVALID;
-    deos_node_id_t pending_temps_requester_     = DEOS_NODE_INVALID;
-    deos_node_id_t pending_balancing_requester_ = DEOS_NODE_INVALID;
 };

@@ -137,3 +137,20 @@ Tüm depolar hazır biçimde `origin/refactor/protocol-v2` üzerinde beklemekted
 | `deos_ros_bridge` | `7acce14` | `ops/test-unit.sh` **4/4 + UDP PASS**, `py_compile` PASS |
 | `docs` (`deos-docs`) | `c36c232` | **15/15 ICD PDF + QUICK_REFERENCE PASS** |
 | `deos_firmware` | *(güncel push)* | 7/7 firmware hedefi (`main_node` Dev+Rel, `traction`, `bms_gateway`, `diagnosis_active_node`, `dummy_uart`, `steering` objs) + Python/JS **PASS** |
+
+---
+
+## 7. Uçtan Uca Uyumluluk Denetimi: `steering`, `bms_gateway`, `main_node`, `deos_ros_bridge`
+
+- **`apps/steering` (Tam `zephyr.elf` LINK PASS):**
+  - `Stm32CanTransport.hpp/.cpp` Zephyr 4.4 `can_set_state_change_callback()` API'sine taşındı (önceden kırık olan `can_init_state_change_callback` giderildi).
+  - `SteeringApp::compute_draft_target_angle_cdeg()` taslak `CMD_VEL` / `ANGULAR_VEL` → hedef açı eşlemesi (`kDraftWheelbaseM = 1.50`, `TODO(kinematics)`) ile `controller_.set_target()` ve `ACTIVE` watchdog beslemesi uçtan uca bağlandı.
+  - Kendi kendine iyileşen DTC'lerde (`CAL_UNCALIBRATED`, `INVALID_CONFIGURATION`, `CPR_MISMATCH`, `LOCAL_STORAGE_ERROR`, `CAL_DATA_CORRUPT`) `deos_dtc_clear()` yerine `deos_dtc_set_inactive()` kullanıldı (Yer Kontrol'e canlı `INACTIVE` `EVENT` gider).
+  - Eksik DTC'ler eklendi: `STATE_TRANSITION_REJECTED` (`WARNING` / `INFO`), `LOCAL_STORAGE_ERROR`, `CAN_DEV_NOT_READY`.
+- **`apps/bms_gateway` (Tam `zephyr.elf` PASS):**
+  - IWDG başlatma `STANDBY` geçişinin **önüne** alındı (`wdt_rc != 0` ise `INIT`'te kalır); ölü `pending_*_requester_` alanları ve eski `0x30` yorumu temizlendi.
+  - Eksik 6 DTC bağlandı: kademeli `DEOS_DTC_BMS_CELL_IMBALANCE` (`50 mV INFO` / `150 mV WARNING` / `300 mV ERROR` + `<40 mV` hysteresis clear), `DEOS_DTC_BMS_INVALID_MEASUREMENT`, `DEOS_DTC_GW_INVALID_FRAME`, `DEOS_DTC_GW_PROTOCOL_ERROR`, `DEOS_DTC_CAN_DEV_NOT_READY`, `DEOS_DTC_STATE_TRANSITION_REJECTED` (`INFO`).
+- **`deos_ros_bridge` (`b9c9263`, 4/4 + UDP PASS):**
+  - `deos_ros_bridge.cpp:644` `yaw_rate` → `chassis_yaw_rate` derleme hatası düzeltildi.
+  - `HEARTBEAT` handler'ına `header.source == DEOS_NODE_MAIN_STM32` doğrulaması eklendi.
+  - Açılışta ve 3 s sessizlikte otomatik `MAIN_STM32 (HEARTBEAT)`, `TRACTION (STATUS)`, `STEERING (STATUS)` ve `BMS_MAIN (STATUS)` abonelikleri eklendi.

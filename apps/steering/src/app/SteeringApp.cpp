@@ -1,6 +1,7 @@
 #include "SteeringApp.hpp"
 
 #include <errno.h>
+#include <math.h>
 #include <stdlib.h>
 #include <deos/deos_codec.h>
 #include <deos/deos_dtc.h>
@@ -68,6 +69,7 @@ int SteeringApp::validate_state_transition(deos_state_t current_state,
     if (!is_hardware_healthy() || !watchdog_.is_active()) {
         LOG_WRN("State transition to %s blocked: hardware/IWDG not healthy",
                 deos_state_name(requested_state));
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return -ENODEV;
     }
 
@@ -84,6 +86,7 @@ int SteeringApp::validate_state_transition(deos_state_t current_state,
             requested_state == DEOS_STATE_ACTIVE) {
             LOG_WRN("State transition %s -> %s blocked: mechanical constants unconfigured",
                     deos_state_name(current_state), deos_state_name(requested_state));
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
             if (current_state != DEOS_STATE_INIT &&
                 (requested_state == DEOS_STATE_READY || requested_state == DEOS_STATE_ACTIVE)) {
                 atomic_set(&unconfigured_arm_attempt_, 1);
@@ -133,10 +136,40 @@ deos_result_t SteeringApp::steering_status_cb(const deos_message_t *req,
     return static_cast<SteeringApp *>(user_data)->handle_steering_status(req, out_buf, out_len);
 }
 
+int16_t SteeringApp::compute_draft_target_angle_cdeg(int16_t linear_x_mm_s,
+                                                      int16_t angular_z_mrad_s) const {
+    if (angular_z_mrad_s == 0) {
+        return 0;
+    }
+
+    /*
+     * TODO(kinematics): Draft Ackermann mapping (atan2(L * wz, max(|vx|, v_min))).
+     * Replace this single function with the final vehicle steering kinematics model.
+     */
+    const double vx = static_cast<double>(linear_x_mm_s) * 0.001;
+    const double wz = static_cast<double>(angular_z_mrad_s) * 0.001;
+    const double denom = fmax(fabs(vx), kDraftMinSpeedMps);
+    const double angle_rad = atan2(kDraftWheelbaseM * wz, denom);
+    const double angle_cdeg_d = angle_rad * kRadToCdeg;
+
+    int16_t min_a = 0;
+    int16_t max_a = 0;
+    param_store_.get_angle_limits(min_a, max_a);
+
+    if (angle_cdeg_d > static_cast<double>(max_a)) {
+        return max_a;
+    }
+    if (angle_cdeg_d < static_cast<double>(min_a)) {
+        return min_a;
+    }
+    return static_cast<int16_t>(angle_cdeg_d);
+}
+
 int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -144,6 +177,7 @@ int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -159,11 +193,15 @@ int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
     last_cmd_angular_z_mrad_s_ = angular_z_mrad_s;
     k_mutex_unlock(&app_lock_);
 
-    LOG_DBG("[MOTION CMD_VEL] linear_x=%s%d.%03d m/s, angular_z=%s%d.%03d rad/s",
+    const int16_t draft_angle = compute_draft_target_angle_cdeg(linear_x_mm_s, angular_z_mrad_s);
+    controller_.set_target(draft_angle, 0U);
+
+    LOG_DBG("[MOTION CMD_VEL] vx=%s%d.%03d m/s wz=%s%d.%03d rad/s -> draft_angle=%d.%02d deg",
             (linear_x_mm_s < 0) ? "-" : "",
             abs(static_cast<int>(linear_x_mm_s)) / 1000, abs(static_cast<int>(linear_x_mm_s)) % 1000,
             (angular_z_mrad_s < 0) ? "-" : "",
-            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000);
+            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000,
+            draft_angle / 100, abs(draft_angle) % 100);
     return 0;
 }
 
@@ -171,6 +209,7 @@ int SteeringApp::handle_motion_angular_vel(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -178,6 +217,7 @@ int SteeringApp::handle_motion_angular_vel(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -189,11 +229,16 @@ int SteeringApp::handle_motion_angular_vel(const deos_message_t *msg) {
 
     k_mutex_lock(&app_lock_, K_FOREVER);
     last_cmd_angular_z_mrad_s_ = angular_z_mrad_s;
+    const int16_t vx_mm_s = last_cmd_linear_x_mm_s_;
     k_mutex_unlock(&app_lock_);
 
-    LOG_DBG("[MOTION ANGULAR_VEL] angular_z=%s%d.%03d rad/s",
+    const int16_t draft_angle = compute_draft_target_angle_cdeg(vx_mm_s, angular_z_mrad_s);
+    controller_.set_target(draft_angle, 0U);
+
+    LOG_DBG("[MOTION ANGULAR_VEL] wz=%s%d.%03d rad/s -> draft_angle=%d.%02d deg",
             (angular_z_mrad_s < 0) ? "-" : "",
-            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000);
+            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000,
+            draft_angle / 100, abs(draft_angle) % 100);
     return 0;
 }
 
@@ -201,6 +246,7 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -208,6 +254,7 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -227,6 +274,7 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
                 target_angle / 100, abs(target_angle) % 100,
                 min_a / 100, abs(min_a) % 100,
                 max_a / 100, abs(max_a) % 100);
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return -ERANGE;
     }
 
@@ -393,7 +441,7 @@ int SteeringApp::cal_save_cb(void *ctx) {
      * zero reference in RAM only (skipped automatically by deos_cal on DRY_RUN).
      */
     self->estimator_.apply_zero_offset(zero);
-    deos_dtc_clear(DEOS_DTC_CAL_UNCALIBRATED);
+    deos_dtc_set_inactive(DEOS_DTC_CAL_UNCALIBRATED);
     LOG_INF("STEERING_ZERO_CENTER homed in RAM (zero_offset_counts=%lld)",
             static_cast<long long>(zero));
     return 0;
@@ -518,6 +566,7 @@ int SteeringApp::init() {
 
     ret = can_transport_.init();
     if (ret != 0) {
+        deos_dtc_raise(DEOS_DTC_CAN_DEV_NOT_READY, DEOS_DTC_SEVERITY_ERROR);
         return ret;
     }
 
@@ -610,7 +659,7 @@ void SteeringApp::run() {
         }
 
         if (upd.recalibrated) {
-            deos_dtc_clear(DEOS_DTC_CAL_UNCALIBRATED);
+            deos_dtc_set_inactive(DEOS_DTC_CAL_UNCALIBRATED);
             (void)deos_cal_set_valid_mask(kCalValidBit);
         }
 

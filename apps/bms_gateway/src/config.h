@@ -30,10 +30,21 @@
 #define BMS_BOOT_GRACE_MS             3000  /* Grace period before raising initial COMM_LOST */
 #define BMS_TIMEOUT_MS                3000  /* Offline threshold after last valid Daly frame */
 #define BMS_CACHE_FRESHNESS_MS        1000  /* Cache freshness window for instant DEOS replies */
-#define BMS_LIST_ITEM_PERIOD_MS       100U  /* ICD_BMS: nominal 100 ms spacing between list items */
 #define BMS_MAIN_LOOP_PERIOD_MS       50U   /* Supervisor & IWDG feed loop period */
 #define BMS_IWDG_TIMEOUT_MS           500U  /* STM32 hardware IWDG timeout */
 #define BMS_CAN_RECOVERY_COOLDOWN_MS  1000  /* Minimum interval between Bus-Off recovery attempts */
+
+/* Cell imbalance DTC thresholds (mV) */
+#define BMS_IMBALANCE_CLEAR_MV        40U   /* Hysteresis clear below 40 mV */
+#define BMS_IMBALANCE_INFO_MV         50U   /* >= 50 mV  -> DEOS_DTC_SEVERITY_INFO */
+#define BMS_IMBALANCE_WARN_MV         150U  /* >= 150 mV -> DEOS_DTC_SEVERITY_WARNING */
+#define BMS_IMBALANCE_ERR_MV          300U  /* >= 300 mV -> DEOS_DTC_SEVERITY_ERROR */
+
+/* Physical measurement sanity bounds (DEOS_DTC_BMS_INVALID_MEASUREMENT) */
+#define BMS_CELL_MIN_VALID_MV         1500U
+#define BMS_CELL_MAX_VALID_MV         5000U
+#define BMS_TEMP_MIN_VALID_DC         (-400) /* -40.0 degC */
+#define BMS_TEMP_MAX_VALID_DC         1200   /* +120.0 degC */
 
 #ifndef DEOS_CAN_NODE
 #define DEOS_CAN_NODE DT_ALIAS(deos_can)

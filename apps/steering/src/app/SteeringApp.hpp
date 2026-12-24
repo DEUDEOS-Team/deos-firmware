@@ -48,6 +48,10 @@ private:
     static constexpr uint16_t kCalValidBit         = (1U << 0);
     static constexpr uint8_t  kCalDebounceTicks    = 3U;  /* 30 ms stable Hall index dwell */
     static constexpr int64_t  kCalMaxStepCounts    = 8;   /* Low-speed / stationary guard per 10 ms */
+    /* TODO(kinematics): Replace draft wheelbase/floor constants with final vehicle model */
+    static constexpr double   kDraftWheelbaseM     = 1.50;
+    static constexpr double   kDraftMinSpeedMps    = 0.50;
+    static constexpr double   kRadToCdeg           = 5729.577951308232; /* 18000 / pi */
 
     /* DEOS State Callbacks */
     static int state_validate_cb(deos_state_t current_state,
@@ -87,6 +91,8 @@ private:
                           deos_node_id_t requester,
                           bool from_global_broadcast);
 
+    int16_t compute_draft_target_angle_cdeg(int16_t linear_x_mm_s,
+                                            int16_t angular_z_mrad_s) const;
     int handle_motion_cmd_vel(const deos_message_t *msg);
     int handle_motion_angular_vel(const deos_message_t *msg);
     int handle_motion_steering_angle(const deos_message_t *msg);

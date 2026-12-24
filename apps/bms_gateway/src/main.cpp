@@ -45,7 +45,7 @@ int main(void) {
         return err;
     }
 
-    /* 2. Initialize DEOS Core (primary node 0x30 + hosted BMS nodes 0x20/0x21) */
+    /* 2. Initialize DEOS Core (primary node 0x22 + hosted BMS nodes 0x20/0x21) */
     struct deos_config cfg = {};
     cfg.node_id = DEOS_NODE_BMS_GATEWAY;
     cfg.router_enabled = false;
@@ -87,6 +87,9 @@ int main(void) {
     const struct device *deos_can_dev = DEVICE_DT_GET(DEOS_CAN_NODE);
     if (!device_is_ready(deos_can_dev)) {
         LOG_ERR("DEOS CAN-FD device is not ready");
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY,
+                                DEOS_DTC_CAN_DEV_NOT_READY,
+                                DEOS_DTC_SEVERITY_ERROR);
         return -ENODEV;
     }
 
@@ -116,17 +119,17 @@ int main(void) {
         return err;
     }
 
-    /* 9. Gateway boot complete -> STANDBY + boot heartbeat (BMS_MAIN/AUX promote on first Daly RX) */
-    (void)deos_state_set_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
-    (void)deos_send_heartbeat_from_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
-
-    /* 10. Arm STM32 hardware IWDG right before entering supervisor loop */
+    /* 9. Arm STM32 hardware IWDG BEFORE advertising STANDBY (matches main_node & steering) */
     const int wdt_rc = g_watchdog.start();
     if (wdt_rc != 0) {
-        LOG_ERR("Hardware IWDG failed to start: %d", wdt_rc);
+        LOG_ERR("Hardware IWDG failed to start (%d); holding BMS_GATEWAY in INIT", wdt_rc);
         deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY,
-                                  DEOS_DTC_WATCHDOG_INIT_FAILED,
-                                  DEOS_DTC_SEVERITY_ERROR);
+                                DEOS_DTC_WATCHDOG_INIT_FAILED,
+                                DEOS_DTC_SEVERITY_ERROR);
+    } else {
+        /* 10. Gateway boot complete -> STANDBY + boot heartbeat (BMS_MAIN/AUX promote on first Daly RX) */
+        (void)deos_state_set_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
+        (void)deos_send_heartbeat_from_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
     }
 
     LOG_INF("BMS Gateway ready.");

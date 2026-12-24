@@ -2,7 +2,7 @@
  * DEOS Firmware - Steering ECU Composition Root
  *
  * Target Node:     DEOS_NODE_STEERING (0x11)
- * Primary Service: DEOS_SERVICE_STEERING (0x02)
+ * Primary Service: DEOS_SERVICE_STEERING (0x06)
  *
  * Hardware Swap Guide:
  *   To switch to a different encoder, Hall sensor, motor driver, status LED,

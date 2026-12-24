@@ -92,6 +92,9 @@ int BmsGateway::init(const struct device *deos_can_dev) {
 
     if (!can_daly_ || !device_is_ready(can_daly_)) {
         LOG_ERR("Daly Classic CAN device is not ready");
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY,
+                                DEOS_DTC_CAN_DEV_NOT_READY,
+                                DEOS_DTC_SEVERITY_ERROR);
         return -ENODEV;
     }
 
@@ -181,6 +184,8 @@ void BmsGateway::supervise() {
     const atomic_val_t rx_drops = atomic_set(&daly_rx_drop_count_, 0);
     if (rx_drops > 0) {
         LOG_WRN("Daly CAN RX queue overflow: dropped %ld frame(s)", static_cast<long>(rx_drops));
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_PROTOCOL_ERROR,
+                                DEOS_DTC_SEVERITY_WARNING);
     }
 
     /* Handle DEOS CAN-FD Bus-Off state & recovery outside ISR */
@@ -384,7 +389,7 @@ deos_result_t BmsGateway::telemetryProviderCb(const deos_message_t *req,
 }
 
 void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
-    if ((frame.flags & CAN_FRAME_IDE) == 0U || frame.dlc != 8U) {
+    if ((frame.flags & CAN_FRAME_IDE) == 0U) {
         return;
     }
 
@@ -401,35 +406,48 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
         return;
     }
 
+    if (frame.dlc != 8U) {
+        LOG_WRN("Invalid Daly frame DLC=%u from board %u (cmd=0x%02X)",
+                frame.dlc, source_board, data_id);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_INVALID_FRAME,
+                                DEOS_DTC_SEVERITY_WARNING);
+        return;
+    }
+
+    bool parsed_ok = true;
     switch (data_id) {
     case DALY_CMD_PACK_INFO: {
         DalyPackInfo info{};
-        if (DalyParser::parsePackInfo(frame.data, info)) {
-            (void)device->updatePackStatus(info);
+        parsed_ok = DalyParser::parsePackInfo(frame.data, info);
+        if (parsed_ok) {
+            device->updatePackStatus(info);
         }
         break;
     }
 
     case DALY_CMD_MIN_MAX_TEMP: {
         DalyMinMaxTemp info{};
-        if (DalyParser::parseMinMaxTemp(frame.data, info)) {
-            (void)device->updateMinMaxTemp(info);
+        parsed_ok = DalyParser::parseMinMaxTemp(frame.data, info);
+        if (parsed_ok) {
+            device->updateMinMaxTemp(info);
         }
         break;
     }
 
     case DALY_CMD_CELL_VOLTAGES: {
         DalyCellInfo info{};
-        if (DalyParser::parseCellInfo(frame.data, info)) {
-            (void)device->updateCellStatus(info);
+        parsed_ok = DalyParser::parseCellInfo(frame.data, info);
+        if (parsed_ok) {
+            device->updateCellStatus(info);
         }
         break;
     }
 
     case DALY_CMD_CELL_TEMPERATURES: {
         DalyCellTemps info{};
-        if (DalyParser::parseCellTemps(frame.data, info)) {
-            (void)device->updateCellTemps(info);
+        parsed_ok = DalyParser::parseCellTemps(frame.data, info);
+        if (parsed_ok) {
+            device->updateCellTemps(info);
         }
         break;
     }
@@ -439,7 +457,8 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
         LOG_DBG("Raw 0x4D [Board %u]: %02X %02X %02X %02X %02X %02X %02X %02X",
                 source_board, frame.data[0], frame.data[1], frame.data[2], frame.data[3],
                 frame.data[4], frame.data[5], frame.data[6], frame.data[7]);
-        if (DalyParser::parseBalancingState(frame.data, info)) {
+        parsed_ok = DalyParser::parseBalancingState(frame.data, info);
+        if (parsed_ok) {
             device->updateBalancingState(info);
         }
         break;
@@ -450,22 +469,33 @@ void BmsGateway::handleDalyFrame(const struct can_frame &frame) {
         LOG_DBG("Raw 0x4F [Board %u]: %02X %02X %02X %02X %02X %02X %02X %02X",
                 source_board, frame.data[0], frame.data[1], frame.data[2], frame.data[3],
                 frame.data[4], frame.data[5], frame.data[6], frame.data[7]);
-        if (DalyParser::parseBalancingCells(frame.data, info)) {
-            (void)device->updateBalancingCells(info);
+        parsed_ok = DalyParser::parseBalancingCells(frame.data, info);
+        if (parsed_ok) {
+            device->updateBalancingCells(info);
         }
         break;
     }
 
     case DALY_CMD_ALARMS: {
         DalyAlarmInfo info{};
-        if (DalyParser::parseAlarms(frame.data, info)) {
+        parsed_ok = DalyParser::parseAlarms(frame.data, info);
+        if (parsed_ok) {
             device->updateAlarms(info);
         }
         break;
     }
 
     default:
-        break;
+        LOG_DBG("Unexpected Daly cmd=0x%02X from board %u", data_id, source_board);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_PROTOCOL_ERROR,
+                                DEOS_DTC_SEVERITY_WARNING);
+        return;
+    }
+
+    if (!parsed_ok) {
+        LOG_WRN("Malformed Daly frame payload (board=%u cmd=0x%02X)", source_board, data_id);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_INVALID_FRAME,
+                                DEOS_DTC_SEVERITY_WARNING);
     }
 }
 
