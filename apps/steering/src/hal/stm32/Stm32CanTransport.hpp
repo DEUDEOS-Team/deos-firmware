@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdint.h>
 #include <zephyr/drivers/can.h>
 #include <zephyr/sys/atomic.h>
 
@@ -16,7 +17,8 @@ public:
 
     int init() override;
     int start() override;
-    bool consume_bus_off_event() override;
+    bool is_bus_off() const override;
+    void try_recover() override;
 
 private:
     static void can_state_change_isr(const struct device *dev,
@@ -24,6 +26,11 @@ private:
                                      struct can_bus_err_cnt err_cnt,
                                      void *user_data);
 
+    const struct device *can_dev_{nullptr};
+#if defined(CONFIG_CAN_MANUAL_RECOVERY_MODE)
+    static constexpr int64_t kRecoverCooldownMs = 1000;
+    int64_t last_recover_ms_{0};
+#endif
     atomic_t bus_off_flag_{ATOMIC_INIT(0)};
 };
 

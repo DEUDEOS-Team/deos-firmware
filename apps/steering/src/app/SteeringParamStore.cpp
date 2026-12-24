@@ -357,6 +357,10 @@ deos_result_t SteeringParamStore::handle_param_read(const deos_message_t *req,
 }
 
 deos_result_t SteeringParamStore::handle_param_write(const deos_message_t *cmd) {
+    if (is_broadcast_msg(cmd)) {
+        return DEOS_RESULT_NOT_ALLOWED;
+    }
+
     if (!is_operator_source(cmd->source)) {
         LOG_WRN("PARAM_WRITE rejected from non-operator source 0x%02X", cmd->source);
         return DEOS_RESULT_NOT_ALLOWED;

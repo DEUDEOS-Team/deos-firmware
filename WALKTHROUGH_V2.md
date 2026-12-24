@@ -143,10 +143,11 @@ Tüm depolar hazır biçimde `origin/refactor/protocol-v2` üzerinde beklemekted
 ## 7. Uçtan Uca Uyumluluk Denetimi: `steering`, `bms_gateway`, `main_node`, `deos_ros_bridge`
 
 - **`apps/steering` (Tam `zephyr.elf` LINK PASS):**
-  - `Stm32CanTransport.hpp/.cpp` Zephyr 4.4 `can_set_state_change_callback()` API'sine taşındı (önceden kırık olan `can_init_state_change_callback` giderildi).
-  - `SteeringApp::compute_draft_target_angle_cdeg()` taslak `CMD_VEL` / `ANGULAR_VEL` → hedef açı eşlemesi (`kDraftWheelbaseM = 1.50`, `TODO(kinematics)`) ile `controller_.set_target()` ve `ACTIVE` watchdog beslemesi uçtan uca bağlandı.
+  - `Stm32CanTransport.hpp/.cpp` Zephyr 4.4 `can_set_state_change_callback()` API'sine taşındı, canlı `is_bus_off()` + cooldown'lı `try_recover()` ve Bus-Off iyileşmesinde `deos_dtc_set_inactive(DEOS_DTC_CAN_BUS_OFF)` eklendi.
+  - `SteeringApp::compute_draft_target_angle_cdeg()` geri vites (`vx < 0`) işaret düzeltmeli taslak `CMD_VEL` / `ANGULAR_VEL` → hedef açı eşlemesi (`kDraftWheelbaseM = 1.50`, `TODO(kinematics)`) ile `controller_.set_target()` ve `ACTIVE` watchdog beslemesi uçtan uca bağlandı.
+  - `homed` olmadan `READY`/`ACTIVE` geçişleri engellendi (`CAL_UNCALIBRATED` + `STATE_TRANSITION_REJECTED`); reddedilen `SETPOINT` paketlerinin yanlış DTC basması kaldırıldı; geçerli (non-`FAULT`) durum geçişlerinde `STATE_TRANSITION_REJECTED` `set_inactive` yapılıyor; `PARAM_WRITE`'a broadcast koruması eklendi.
   - Kendi kendine iyileşen DTC'lerde (`CAL_UNCALIBRATED`, `INVALID_CONFIGURATION`, `CPR_MISMATCH`, `LOCAL_STORAGE_ERROR`, `CAL_DATA_CORRUPT`) `deos_dtc_clear()` yerine `deos_dtc_set_inactive()` kullanıldı (Yer Kontrol'e canlı `INACTIVE` `EVENT` gider).
-  - Eksik DTC'ler eklendi: `STATE_TRANSITION_REJECTED` (`WARNING` / `INFO`), `LOCAL_STORAGE_ERROR`, `CAN_DEV_NOT_READY`.
+  - Eksik DTC'ler eklendi: `STATE_TRANSITION_REJECTED` (`WARNING`), `LOCAL_STORAGE_ERROR`, `CAN_DEV_NOT_READY`.
 - **`apps/bms_gateway` (Tam `zephyr.elf` PASS):**
   - IWDG başlatma `STANDBY` geçişinin **önüne** alındı (`wdt_rc != 0` ise `INIT`'te kalır ve `BMS_GATEWAY` `on_validate` guard'ı dışarıdan `STANDBY/READY/ACTIVE` geçişini engeller); ölü `pending_*_requester_` alanları ve `main.cpp`/`prj.conf` içindeki eski `0x30` yorumları temizlendi.
   - Eksik 6 DTC bağlandı: kademeli `DEOS_DTC_BMS_CELL_IMBALANCE` (`50 mV INFO` / `150 mV WARNING` / `300 mV ERROR` + `<40 mV` hysteresis clear), 4-bit kaynak maskeli (`invalid_meas_mask_`) `DEOS_DTC_BMS_INVALID_MEASUREMENT`, `DEOS_DTC_GW_INVALID_FRAME`, `DEOS_DTC_GW_PROTOCOL_ERROR`, `DEOS_DTC_CAN_DEV_NOT_READY`, `DEOS_DTC_STATE_TRANSITION_REJECTED` (`INFO`).

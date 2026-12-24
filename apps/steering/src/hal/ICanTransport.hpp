@@ -21,10 +21,14 @@ public:
     virtual int start() = 0;
 
     /**
-     * @brief Atomically consume a latched CAN Bus-Off event detected in ISR context.
-     * @return true once per Bus-Off transition.
+     * @brief Check whether the CAN controller is currently in Bus-Off state.
      */
-    virtual bool consume_bus_off_event() = 0;
+    virtual bool is_bus_off() const = 0;
+
+    /**
+     * @brief Attempt bounded manual Bus-Off recovery when enabled in Kconfig.
+     */
+    virtual void try_recover() = 0;
 };
 
 } // namespace steering::hal

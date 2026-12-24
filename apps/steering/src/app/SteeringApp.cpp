@@ -95,6 +95,15 @@ int SteeringApp::validate_state_transition(deos_state_t current_state,
         }
     }
 
+    if (!estimator_.is_homed() &&
+        (requested_state == DEOS_STATE_READY || requested_state == DEOS_STATE_ACTIVE)) {
+        LOG_WRN("State transition %s -> %s blocked: steering center homing required",
+                deos_state_name(current_state), deos_state_name(requested_state));
+        deos_dtc_raise(DEOS_DTC_CAL_UNCALIBRATED, DEOS_DTC_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
+        return -EACCES;
+    }
+
     return 0;
 }
 
@@ -107,6 +116,9 @@ void SteeringApp::on_state_changed(deos_state_t old_state,
     /* Cut motor output immediately before logging on any non-ACTIVE state (#20) */
     if (new_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
+    }
+    if (new_state != DEOS_STATE_FAULT) {
+        deos_dtc_set_inactive(DEOS_DTC_STATE_TRANSITION_REJECTED);
     }
 
     LOG_INF("[STATE CHANGE] by Node 0x%02X: %s -> %s",
@@ -148,8 +160,9 @@ int16_t SteeringApp::compute_draft_target_angle_cdeg(int16_t linear_x_mm_s,
      */
     const double vx = static_cast<double>(linear_x_mm_s) * 0.001;
     const double wz = static_cast<double>(angular_z_mrad_s) * 0.001;
+    const double effective_wz = (linear_x_mm_s < 0) ? -wz : wz;
     const double denom = fmax(fabs(vx), kDraftMinSpeedMps);
-    const double angle_rad = atan2(kDraftWheelbaseM * wz, denom);
+    const double angle_rad = atan2(kDraftWheelbaseM * effective_wz, denom);
     const double angle_cdeg_d = angle_rad * kRadToCdeg;
 
     int16_t min_a = 0;
@@ -169,7 +182,6 @@ int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -177,7 +189,6 @@ int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -209,7 +220,6 @@ int SteeringApp::handle_motion_angular_vel(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -217,7 +227,6 @@ int SteeringApp::handle_motion_angular_vel(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -246,7 +255,6 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
     const deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -254,7 +262,6 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
     if (!is_hardware_healthy() || !watchdog_.is_active() ||
         !s.hw_configured || !s.homed) {
         controller_.stop();
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return 0;
     }
 
@@ -274,7 +281,6 @@ int SteeringApp::handle_motion_steering_angle(const deos_message_t *msg) {
                 target_angle / 100, abs(target_angle) % 100,
                 min_a / 100, abs(min_a) % 100,
                 max_a / 100, abs(max_a) % 100);
-        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_INFO);
         return -ERANGE;
     }
 
@@ -613,10 +619,19 @@ void SteeringApp::run() {
     while (true) {
         k_sleep(K_MSEC(10));
 
-        if (can_transport_.consume_bus_off_event()) {
+        const bool bus_off = can_transport_.is_bus_off();
+        if (bus_off && !can_bus_off_active_) {
+            can_bus_off_active_ = true;
             controller_.stop();
             LOG_ERR("CAN-FD entered BUS_OFF; cutting actuator output -> FAULT");
             deos_dtc_raise(DEOS_DTC_CAN_BUS_OFF, DEOS_DTC_SEVERITY_CRITICAL);
+        } else if (!bus_off && can_bus_off_active_) {
+            can_bus_off_active_ = false;
+            LOG_INF("CAN-FD recovered from BUS_OFF");
+            deos_dtc_set_inactive(DEOS_DTC_CAN_BUS_OFF);
+        }
+        if (bus_off) {
+            can_transport_.try_recover();
         }
 
         if (atomic_cas(&unconfigured_arm_attempt_, 1, 0)) {

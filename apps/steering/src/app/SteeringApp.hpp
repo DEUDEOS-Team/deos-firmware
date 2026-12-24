@@ -113,6 +113,7 @@ private:
     atomic_t unconfigured_arm_attempt_{ATOMIC_INIT(0)};
     bool enc_runtime_fault_latched_{false};
     bool hall_runtime_fault_latched_{false};
+    bool can_bus_off_active_{false};
     int16_t chassis_yaw_rate_{0};
     int16_t last_cmd_linear_x_mm_s_{0};
     int16_t last_cmd_angular_z_mrad_s_{0};

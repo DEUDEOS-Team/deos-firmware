@@ -5,6 +5,9 @@
 #include <deos/deos_dtc.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#if defined(CONFIG_CAN_MANUAL_RECOVERY_MODE)
+#include <zephyr/kernel.h>
+#endif
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(stm32_can_transport, LOG_LEVEL_INF);
@@ -20,8 +23,8 @@ void Stm32CanTransport::can_state_change_isr(const struct device *dev,
     ARG_UNUSED(err_cnt);
 
     auto *self = static_cast<Stm32CanTransport *>(user_data);
-    if (self != nullptr && state == CAN_STATE_BUS_OFF) {
-        atomic_set(&self->bus_off_flag_, 1);
+    if (self != nullptr) {
+        atomic_set(&self->bus_off_flag_, (state == CAN_STATE_BUS_OFF) ? 1 : 0);
     }
 }
 
@@ -33,6 +36,7 @@ int Stm32CanTransport::init() {
         return -ENODEV;
     }
 
+    can_dev_ = can_dev;
     atomic_set(&bus_off_flag_, 0);
     /* Arm Bus-Off state callback before deos_can_transport_init() starts the controller */
     can_set_state_change_callback(can_dev, &Stm32CanTransport::can_state_change_isr, this);
@@ -54,8 +58,20 @@ int Stm32CanTransport::start() {
     return ret;
 }
 
-bool Stm32CanTransport::consume_bus_off_event() {
-    return atomic_cas(&bus_off_flag_, 1, 0);
+bool Stm32CanTransport::is_bus_off() const {
+    return atomic_get(&bus_off_flag_) != 0;
+}
+
+void Stm32CanTransport::try_recover() {
+#if defined(CONFIG_CAN_MANUAL_RECOVERY_MODE)
+    if (can_dev_ != nullptr) {
+        const int64_t now_ms = k_uptime_get();
+        if ((now_ms - last_recover_ms_) >= kRecoverCooldownMs) {
+            last_recover_ms_ = now_ms;
+            (void)can_recover(can_dev_, K_MSEC(50));
+        }
+    }
+#endif
 }
 
 } // namespace steering::hal::stm32
