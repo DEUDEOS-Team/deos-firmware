@@ -74,7 +74,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
 ## 3. Güvenlik, Durum ve Komut Kuralları
 
 - **Aktüatör Kilidi (Drive/Actuation Interlock):**
-  - Hareket/güç komutlarını (`DEOS_CLASS_COMMAND`: ör. `SET_TARGET_ANGLE`, `SET_TARGET_SPEED`, `SET_TARGET`) **yalnızca `DEOS_STATE_ACTIVE`** (veya ICD gerektiriyorsa `READY`) durumunda kabul edin.
+  - Hareket/güç komutlarını (`DEOS_CLASS_COMMAND`: ör. `DEOS_CMD_MOTION_CMD_VEL`, `DEOS_CMD_MOTION_SET_LINEAR_VEL`, `DEOS_CMD_MOTION_SET_STEERING_ANGLE`, `DEOS_CMD_MOTION_SET_BRAKE`) **yalnızca `DEOS_STATE_ACTIVE`** (veya ICD gerektiriyorsa `READY`) durumunda kabul edin.
   - `INIT`, `STANDBY`, `CALIBRATING`, `SAFE`, `FAULT` durumlarında gelen aktüatör komutlarını `DEOS_RESULT_NOT_ALLOWED` ile reddedin ve çıkışı sıfırlayın.
 - **Komut Zaman Aşımı (Command Timeout Watchdog):**
   - Aktüatör düğümleri (`steering`, `brake`, `traction`), `ACTIVE` modda belirli süre boyunca (ör. parametre `CMD_TIMEOUT_MS`) yeni kontrol komutu gelmezse çıkışı güvenli pozisyona/sıfıra çekip fault yükseltmelidir.

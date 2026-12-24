@@ -204,7 +204,8 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
     case DEOS_SERVICE_STEERING:
     case DEOS_SERVICE_BRAKE:
     case DEOS_SERVICE_LIGHTING:
-        /* Router does not block actuator/lighting commands */
+    case DEOS_SERVICE_MOTION:
+        /* Router does not block actuator, lighting, or unified motion commands */
         return true;
 
     default:

@@ -120,6 +120,14 @@ void SteeringApp::on_state_changed(deos_state_t old_state,
 /*                          STEERING SERVICE HANDLERS                        */
 /* ========================================================================= */
 
+int SteeringApp::motion_cmd_vel_cb(const deos_message_t *msg, void *user_data) {
+    return static_cast<SteeringApp *>(user_data)->handle_motion_cmd_vel(msg);
+}
+
+int SteeringApp::motion_set_angular_vel_cb(const deos_message_t *msg, void *user_data) {
+    return static_cast<SteeringApp *>(user_data)->handle_motion_set_angular_vel(msg);
+}
+
 int SteeringApp::set_target_angle_cb(const deos_message_t *msg, void *user_data) {
     return static_cast<SteeringApp *>(user_data)->handle_set_target_angle(msg);
 }
@@ -130,6 +138,106 @@ int SteeringApp::set_mode_cb(const deos_message_t *msg, void *user_data) {
 
 int SteeringApp::get_status_cb(const deos_message_t *msg, void *user_data) {
     return static_cast<SteeringApp *>(user_data)->handle_get_status(msg);
+}
+
+int SteeringApp::handle_motion_cmd_vel(const deos_message_t *msg) {
+    const bool bcast = is_broadcast_msg(msg);
+    const deos_state_t cur_state = deos_state_get();
+    if (cur_state != DEOS_STATE_ACTIVE) {
+        controller_.stop();
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0);
+        }
+        return DEOS_RESULT_NOT_ALLOWED;
+    }
+
+    k_mutex_lock(&app_lock_, K_FOREVER);
+    const uint8_t cur_mode = steering_mode_;
+    k_mutex_unlock(&app_lock_);
+
+    const domain::SteeringSensorSnapshot s = estimator_.get_snapshot();
+    if (!is_hardware_healthy() || !watchdog_.is_active() ||
+        !s.hw_configured || !s.homed || cur_mode == 2U) {
+        controller_.stop();
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_NOT_READY, nullptr, 0);
+        }
+        return DEOS_RESULT_NOT_READY;
+    }
+
+    if (msg->payload_len != sizeof(struct deos_motion_cmd_vel_payload)) {
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
+        }
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
+    const int16_t linear_x_mm_s    = deos_get_i16_le(&msg->payload[0]);
+    const int16_t angular_z_mrad_s = deos_get_i16_le(&msg->payload[2]);
+
+    k_mutex_lock(&app_lock_, K_FOREVER);
+    last_cmd_linear_x_mm_s_    = linear_x_mm_s;
+    last_cmd_angular_z_mrad_s_ = angular_z_mrad_s;
+    k_mutex_unlock(&app_lock_);
+
+    LOG_DBG("[MOTION CMD_VEL] linear_x=%s%d.%03d m/s, angular_z=%s%d.%03d rad/s",
+            (linear_x_mm_s < 0) ? "-" : "",
+            abs(static_cast<int>(linear_x_mm_s)) / 1000, abs(static_cast<int>(linear_x_mm_s)) % 1000,
+            (angular_z_mrad_s < 0) ? "-" : "",
+            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000);
+
+    if (!bcast) {
+        deos_send_response(msg, DEOS_RESULT_SUCCESS, nullptr, 0);
+    }
+    return 0;
+}
+
+int SteeringApp::handle_motion_set_angular_vel(const deos_message_t *msg) {
+    const bool bcast = is_broadcast_msg(msg);
+    const deos_state_t cur_state = deos_state_get();
+    if (cur_state != DEOS_STATE_ACTIVE) {
+        controller_.stop();
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, nullptr, 0);
+        }
+        return DEOS_RESULT_NOT_ALLOWED;
+    }
+
+    k_mutex_lock(&app_lock_, K_FOREVER);
+    const uint8_t cur_mode = steering_mode_;
+    k_mutex_unlock(&app_lock_);
+
+    const domain::SteeringSensorSnapshot s = estimator_.get_snapshot();
+    if (!is_hardware_healthy() || !watchdog_.is_active() ||
+        !s.hw_configured || !s.homed || cur_mode == 2U) {
+        controller_.stop();
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_NOT_READY, nullptr, 0);
+        }
+        return DEOS_RESULT_NOT_READY;
+    }
+
+    if (msg->payload_len != sizeof(struct deos_motion_angular_vel_payload)) {
+        if (!bcast) {
+            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
+        }
+        return DEOS_RESULT_INVALID_PARAMETER;
+    }
+
+    const int16_t angular_z_mrad_s = deos_get_i16_le(&msg->payload[0]);
+
+    k_mutex_lock(&app_lock_, K_FOREVER);
+    last_cmd_angular_z_mrad_s_ = angular_z_mrad_s;
+    k_mutex_unlock(&app_lock_);
+
+    LOG_DBG("[MOTION SET_ANGULAR_VEL] angular_z=%s%d.%03d rad/s",
+            (angular_z_mrad_s < 0) ? "-" : "",
+            abs(static_cast<int>(angular_z_mrad_s)) / 1000, abs(static_cast<int>(angular_z_mrad_s)) % 1000);
+
+    if (!bcast) {
+        deos_send_response(msg, DEOS_RESULT_SUCCESS, nullptr, 0);
+    }
+    return 0;
 }
 
 int SteeringApp::handle_set_target_angle(const deos_message_t *msg) {
@@ -156,7 +264,7 @@ int SteeringApp::handle_set_target_angle(const deos_message_t *msg) {
         return DEOS_RESULT_NOT_READY;
     }
 
-    if (msg->payload_len != sizeof(struct deos_steering_target_payload)) {
+    if (msg->payload_len != sizeof(struct deos_motion_steering_angle_payload)) {
         deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, nullptr, 0);
         return DEOS_RESULT_INVALID_PARAMETER;
     }
@@ -433,7 +541,8 @@ int SteeringApp::init() {
     const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
                                         (1U << DEOS_SERVICE_STEERING) |
                                         (1U << DEOS_SERVICE_CALIBRATION) |
-                                        (1U << DEOS_SERVICE_DIAGNOSTIC);
+                                        (1U << DEOS_SERVICE_DIAGNOSTIC) |
+                                        (1U << DEOS_SERVICE_MOTION);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 3, 0, 0x53544552U /* 'STER' */, supported_services);
 
     /* Configure SET_STATE / SAFE sources & fault-event topology from vehicle SSOT */
@@ -476,9 +585,15 @@ int SteeringApp::init() {
     /* Incremental homing is required on every power cycle (#22) */
     deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
 
-    /* Functional Steering & Ground Control Parameter Handlers */
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_STEERING,
-                          DEOS_CMD_STEERING_SET_TARGET_ANGLE,
+    /* Unified Motion, Functional Steering & Ground Control Parameter Handlers */
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_CMD_VEL,
+                          &SteeringApp::motion_cmd_vel_cb, this);
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_SET_ANGULAR_VEL,
+                          &SteeringApp::motion_set_angular_vel_cb, this);
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_SET_STEERING_ANGLE,
                           &SteeringApp::set_target_angle_cb, this);
     deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_STEERING,
                           DEOS_CMD_STEERING_SET_MODE,

@@ -70,6 +70,7 @@ export const SERVICES = {
   0x06: 'DIAGNOSTIC',
   0x07: 'SENSORS',
   0x08: 'LIGHTING',
+  0x09: 'MOTION',
 };
 
 export const COMMANDS = {
@@ -88,18 +89,14 @@ export const COMMANDS = {
     0x0C: 'GET_SUBSCRIPTIONS',
   },
   0x01: {
-    0x01: 'SET_TARGET_SPEED',
     0x02: 'GET_STATUS',
-    0x04: 'SET_GEAR',
     0x05: 'SET_TORQUE_LIMIT',
   },
   0x02: {
-    0x01: 'SET_TARGET_ANGLE',
     0x02: 'GET_STATUS',
     0x04: 'SET_MODE',
   },
   0x03: {
-    0x01: 'SET_TARGET',
     0x02: 'GET_STATUS',
     0x04: 'SET_MODE',
     0x05: 'SET_PARK',
@@ -138,6 +135,13 @@ export const COMMANDS = {
     0x03: 'GET_STATUS',
     0x04: 'STATUS',
   },
+  0x09: {
+    0x01: 'CMD_VEL',
+    0x02: 'SET_LINEAR_VEL',
+    0x03: 'SET_ANGULAR_VEL',
+    0x04: 'SET_STEERING_ANGLE',
+    0x05: 'SET_BRAKE',
+  },
 };
 
 export const PARAM_COMMANDS = {
@@ -166,13 +170,6 @@ export const MODES = {
   0x03: 'SERVICE',
   0x04: 'TEST',
   0xFF: 'UNKNOWN',
-};
-
-export const GEARS = {
-  0x00: 'NEUTRAL',
-  0x01: 'DRIVE',
-  0x02: 'REVERSE',
-  0x03: 'PARK',
 };
 
 export const HW_TYPES = {
@@ -673,38 +670,25 @@ export function decodePayload(msg) {
   // TRACTION (0x01)
   if (service === 0x01) {
     if (command === 0x02 && (messageClass === 0x2 || messageClass === 0x5) && payloadLen >= 10) {
-      const speed = dv.getUint16(0, true) * 0.01;
+      const speed = dv.getInt16(0, true) * 0.001;
       const current = dv.getUint16(2, true) * 0.1;
       const invTemp = dv.getInt16(4, true) * 0.1;
       const motTemp = dv.getInt16(6, true) * 0.1;
-      const gear = GEARS[dv.getUint8(8)] ?? hex(dv.getUint8(8));
+      const reserved = dv.getUint8(8);
       const slip = dv.getUint8(9);
       return {
         kind: 'traction_status',
-        summary: `${speed.toFixed(2)} m/s | ${current.toFixed(1)} A | ${gear} | Mot ${motTemp.toFixed(1)}°C`,
+        summary: `${speed >= 0 ? '+' : ''}${speed.toFixed(3)} m/s | ${current.toFixed(1)} A | Mot ${motTemp.toFixed(1)}°C`,
         fields: {
-          current_speed: `${speed.toFixed(2)} m/s`,
+          current_speed: `${speed.toFixed(3)} m/s`,
           motor_current: `${current.toFixed(1)} A`,
           inverter_temp: `${invTemp.toFixed(1)} °C`,
           motor_temp: `${motTemp.toFixed(1)} °C`,
-          current_gear: gear,
+          reserved: hex(reserved),
           wheel_slip_state: slip ? 'SLIP' : 'OK',
         },
-        rawValues: { speed, current, invTemp, motTemp, gear, slip },
+        rawValues: { speed, current, invTemp, motTemp, reserved, slip },
       };
-    }
-    if (command === 0x01 && payloadLen >= 4) {
-      const speed = dv.getUint16(0, true) * 0.01;
-      const accel = dv.getInt16(2, true) * 0.01;
-      return {
-        kind: 'traction_target',
-        summary: `Target ${speed.toFixed(2)} m/s, ${accel.toFixed(2)} m/s²`,
-        fields: { target_speed: `${speed.toFixed(2)} m/s`, target_accel: `${accel.toFixed(2)} m/s²` },
-      };
-    }
-    if (command === 0x04 && payloadLen >= 1) {
-      const gear = GEARS[dv.getUint8(0)] ?? hex(dv.getUint8(0));
-      return { kind: 'traction_gear', summary: `Set Gear: ${gear}`, fields: { gear } };
     }
     if (command === 0x05 && payloadLen >= 2) {
       const limit = dv.getUint16(0, true) * 0.01;
@@ -733,15 +717,6 @@ export function decodePayload(msg) {
         rawValues: { angle, current, temp, yaw, tracking },
       };
     }
-    if (command === 0x01 && payloadLen >= 4) {
-      const angle = dv.getInt16(0, true) * 0.01;
-      const vel = dv.getUint16(2, true) * 0.01;
-      return {
-        kind: 'steering_target',
-        summary: `Target ${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° @ ${vel.toFixed(1)}°/s`,
-        fields: { target_angle: `${angle.toFixed(2)} deg`, target_angular_velocity: `${vel.toFixed(2)} deg/s` },
-      };
-    }
   }
 
   // BRAKE (0x03)
@@ -767,13 +742,71 @@ export function decodePayload(msg) {
         rawValues: { pos, force, current, decel, active, park },
       };
     }
+  }
+
+  // MOTION (0x09)
+  if (service === 0x09) {
     if (command === 0x01 && payloadLen >= 4) {
+      const linearX = dv.getInt16(0, true) * 0.001;
+      const angularZ = dv.getInt16(2, true) * 0.001;
+      return {
+        kind: 'motion_cmd_vel',
+        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
+        fields: {
+          linear_x: `${linearX.toFixed(3)} m/s`,
+          angular_z: `${angularZ.toFixed(3)} rad/s`,
+        },
+        rawValues: { linearX, angularZ },
+      };
+    }
+    if (command === 0x02 && payloadLen >= 4) {
+      const linearX = dv.getInt16(0, true) * 0.001;
+      const accel = dv.getInt16(2, true) * 0.01;
+      return {
+        kind: 'motion_linear_vel',
+        summary: `v=${linearX >= 0 ? '+' : ''}${linearX.toFixed(3)} m/s | a=${accel.toFixed(2)} m/s²`,
+        fields: {
+          linear_x: `${linearX.toFixed(3)} m/s`,
+          target_accel: `${accel.toFixed(2)} m/s²`,
+        },
+        rawValues: { linearX, accel },
+      };
+    }
+    if (command === 0x03 && payloadLen >= 2) {
+      const angularZ = dv.getInt16(0, true) * 0.001;
+      return {
+        kind: 'motion_angular_vel',
+        summary: `ω=${angularZ >= 0 ? '+' : ''}${angularZ.toFixed(3)} rad/s`,
+        fields: {
+          angular_z: `${angularZ.toFixed(3)} rad/s`,
+        },
+        rawValues: { angularZ },
+      };
+    }
+    if (command === 0x04 && payloadLen >= 4) {
+      const angle = dv.getInt16(0, true) * 0.01;
+      const vel = dv.getUint16(2, true) * 0.01;
+      return {
+        kind: 'motion_steering_angle',
+        summary: `Target ${angle >= 0 ? '+' : ''}${angle.toFixed(2)}° @ ${vel.toFixed(1)}°/s`,
+        fields: {
+          target_angle: `${angle.toFixed(2)} deg`,
+          target_angular_velocity: `${vel.toFixed(2)} deg/s`,
+        },
+        rawValues: { angle, vel },
+      };
+    }
+    if (command === 0x05 && payloadLen >= 4) {
       const demand = dv.getUint16(0, true) * 0.01;
       const decel = dv.getInt16(2, true) * 0.01;
       return {
-        kind: 'brake_target',
+        kind: 'motion_brake',
         summary: `Demand ${demand.toFixed(1)}% | Decel ${decel.toFixed(2)} m/s²`,
-        fields: { target_brake_demand: `${demand.toFixed(2)} %`, target_deceleration: `${decel.toFixed(2)} m/s²` },
+        fields: {
+          target_brake_demand: `${demand.toFixed(2)} %`,
+          target_deceleration: `${decel.toFixed(2)} m/s²`,
+        },
+        rawValues: { demand, decel },
       };
     }
   }

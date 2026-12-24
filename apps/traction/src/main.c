@@ -16,6 +16,7 @@
 #include <deos/deos.h>
 #include <deos/deos_can.h>
 #include <deos/deos_cal.h>
+#include <deos/deos_codec.h>
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
@@ -32,11 +33,11 @@ static const struct gpio_dt_spec led_yellow = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led1)
 static const struct gpio_dt_spec led_red    = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led2), gpios, {0}); // LD3 (Red)
 
 /* Internal Traction State (state machine owned by deos_state) */
-static uint16_t     g_target_speed = 0;       /* 0.01 m/s */
+static int16_t      g_target_speed = 0;       /* 0.001 m/s (mm/s, signed: <0 reverse) */
+static int16_t      g_target_angular_z = 0;   /* 0.001 rad/s (mrad/s, signed: + left) */
 static int16_t      g_target_accel = 0;       /* 0.01 m/s^2 */
-static uint8_t      g_current_gear = DEOS_GEAR_NEUTRAL;
 static uint16_t     g_torque_limit = 10000;   /* 100.00% */
-static uint16_t     g_simulated_speed = 0;    /* 0.01 m/s */
+static int16_t      g_simulated_speed = 0;    /* 0.001 m/s (mm/s, signed) */
 static uint16_t     g_motor_current = 0;      /* 0.1 A */
 static int16_t      g_inverter_temp = 320;    /* 32.0 degC */
 static int16_t      g_motor_temp = 350;       /* 35.0 degC */
@@ -72,15 +73,11 @@ static const char *state_to_str(deos_state_t s)
     }
 }
 
-static const char *gear_to_str(uint8_t g)
+static bool is_broadcast_msg(const deos_message_t *msg)
 {
-    switch (g) {
-        case DEOS_GEAR_NEUTRAL: return "NEUTRAL (0:N)";
-        case DEOS_GEAR_DRIVE:   return "DRIVE (1:D)";
-        case DEOS_GEAR_REVERSE: return "REVERSE (2:R)";
-        case DEOS_GEAR_PARK:    return "PARK (3:P)";
-        default:                return "INVALID";
-    }
+    return (msg == NULL ||
+            msg->destination == DEOS_NODE_CAN_BROADCAST ||
+            msg->destination == DEOS_NODE_GLOBAL_BROADCAST);
 }
 
 static int leds_init(void)
@@ -124,8 +121,8 @@ static void leds_update(deos_state_t current_state, uint32_t ms_counter)
     case DEOS_STATE_ACTIVE:
         // Normal operating mode: Solid green when active, Yellow if target speed set, Red if stopped
         g = true;
-        y = (g_target_speed > 0) ? (ms_counter % 1000 < 500) : false;
-        r = (g_current_gear == DEOS_GEAR_PARK || g_target_speed == 0);
+        y = (g_target_speed != 0) ? (ms_counter % 1000 < 500) : false;
+        r = (g_target_speed == 0);
         break;
 
     case DEOS_STATE_SAFE:
@@ -223,6 +220,7 @@ static void traction_state_change_cb(deos_state_t old_state,
         new_state == DEOS_STATE_CALIBRATING ||
         new_state == DEOS_STATE_STANDBY) {
         g_target_speed = 0;
+        g_target_angular_z = 0;
         g_simulated_speed = 0;
         g_motor_current = 0;
         LOG_WRN("Traction in %s: Output power cut off!", state_to_str(new_state));
@@ -230,72 +228,86 @@ static void traction_state_change_cb(deos_state_t old_state,
 }
 
 /**
- * @brief Handles SET_TARGET_SPEED command (DOC-ICD-NODE-TRAC-008 Section 1.1).
+ * @brief Handles unified DEOS_SERVICE_MOTION / CMD_VEL (0x01) command.
  */
-static int handle_set_target_speed(const deos_message_t *msg, void *user_data)
+static int handle_motion_cmd_vel(const deos_message_t *msg, void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
 
     deos_state_t cur_state = deos_state_get();
     if (cur_state != DEOS_STATE_ACTIVE && cur_state != DEOS_STATE_READY) {
-        LOG_WRN("SET_TARGET_SPEED rejected: Traction is in %s", state_to_str(cur_state));
-        deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
+        LOG_WRN("MOTION CMD_VEL rejected: Traction is in %s", state_to_str(cur_state));
+        if (!is_broadcast_msg(msg)) {
+            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
+        }
         return DEOS_RESULT_NOT_ALLOWED;
     }
 
-    if (msg->payload_len < sizeof(struct deos_traction_target_payload)) {
-        LOG_WRN("Invalid SET_TARGET_SPEED payload length: %d", msg->payload_len);
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+    if (msg->payload_len != sizeof(struct deos_motion_cmd_vel_payload)) {
+        LOG_WRN("Invalid MOTION CMD_VEL payload length: %u", msg->payload_len);
+        if (!is_broadcast_msg(msg)) {
+            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+        }
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    const struct deos_traction_target_payload *cmd =
-        (const struct deos_traction_target_payload *)msg->payload;
+    g_target_speed     = deos_get_i16_le(&msg->payload[0]);
+    g_target_angular_z = deos_get_i16_le(&msg->payload[2]);
 
-    g_target_speed = cmd->target_speed;
-    g_target_accel = cmd->target_accel;
-
-    LOG_INF(">>> [RX SET_TARGET_SPEED] from Node 0x%02X: Target Spd = %u.%02u m/s, Accel = %d.%02u m/s^2",
+    LOG_INF(">>> [RX MOTION CMD_VEL] from Node 0x%02X: linear_x=%s%d.%03d m/s, angular_z=%s%d.%03d rad/s",
             msg->source,
-            g_target_speed / 100, g_target_speed % 100,
-            g_target_accel / 100, abs(g_target_accel) % 100);
+            (g_target_speed < 0) ? "-" : "",
+            abs((int)g_target_speed) / 1000, abs((int)g_target_speed) % 1000,
+            (g_target_angular_z < 0) ? "-" : "",
+            abs((int)g_target_angular_z) / 1000, abs((int)g_target_angular_z) % 1000);
 
-    /* Commands don't strictly require a response unless requested, but we ack for test verification */
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
-    g_tx_count++;
+    if (!is_broadcast_msg(msg)) {
+        deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
+        g_tx_count++;
+    }
     return 0;
 }
 
 /**
- * @brief Handles SET_GEAR command (DOC-ICD-NODE-TRAC-008 Section 1.1).
+ * @brief Handles DEOS_SERVICE_MOTION / SET_LINEAR_VEL (0x02) single-axis command.
  */
-static int handle_set_gear(const deos_message_t *msg, void *user_data)
+static int handle_motion_set_linear_vel(const deos_message_t *msg, void *user_data)
 {
     ARG_UNUSED(user_data);
     g_rx_count++;
 
-    if (msg->payload_len < sizeof(struct deos_traction_gear_payload)) {
-        LOG_WRN("Invalid SET_GEAR payload length: %d", msg->payload_len);
-        deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+    deos_state_t cur_state = deos_state_get();
+    if (cur_state != DEOS_STATE_ACTIVE && cur_state != DEOS_STATE_READY) {
+        LOG_WRN("MOTION SET_LINEAR_VEL rejected: Traction is in %s", state_to_str(cur_state));
+        if (!is_broadcast_msg(msg)) {
+            deos_send_response(msg, DEOS_RESULT_NOT_ALLOWED, NULL, 0);
+        }
+        return DEOS_RESULT_NOT_ALLOWED;
+    }
+
+    if (msg->payload_len != sizeof(struct deos_motion_linear_vel_payload)) {
+        LOG_WRN("Invalid MOTION SET_LINEAR_VEL payload length: %u", msg->payload_len);
+        if (!is_broadcast_msg(msg)) {
+            deos_send_response(msg, DEOS_RESULT_INVALID_PARAMETER, NULL, 0);
+        }
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
-    const struct deos_traction_gear_payload *cmd =
-        (const struct deos_traction_gear_payload *)msg->payload;
+    g_target_speed = deos_get_i16_le(&msg->payload[0]);
+    g_target_accel = deos_get_i16_le(&msg->payload[2]);
 
-    if (cmd->gear > DEOS_GEAR_PARK) {
-        LOG_WRN("Invalid gear value: %u", cmd->gear);
-        deos_send_response(msg, DEOS_RESULT_OUT_OF_RANGE, NULL, 0);
-        return DEOS_RESULT_OUT_OF_RANGE;
+    LOG_INF(">>> [RX MOTION SET_LINEAR_VEL] from Node 0x%02X: linear_x=%s%d.%03d m/s, accel=%s%d.%02d m/s^2",
+            msg->source,
+            (g_target_speed < 0) ? "-" : "",
+            abs((int)g_target_speed) / 1000, abs((int)g_target_speed) % 1000,
+            (g_target_accel < 0) ? "-" : "",
+            abs((int)g_target_accel) / 100, abs((int)g_target_accel) % 100);
+
+    if (!is_broadcast_msg(msg)) {
+        deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
+        g_tx_count++;
     }
-
-    LOG_INF(">>> [RX SET_GEAR] from Node 0x%02X: %s -> %s",
-            msg->source, gear_to_str(g_current_gear), gear_to_str(cmd->gear));
-
-    g_current_gear = cmd->gear;
-    deos_send_response(msg, DEOS_RESULT_SUCCESS, NULL, 0);
-    g_tx_count++;
     return 0;
 }
 
@@ -338,11 +350,13 @@ static int handle_get_status(const deos_message_t *msg, void *user_data)
     status.motor_current = g_motor_current;
     status.inverter_temp = g_inverter_temp;
     status.motor_temp = g_motor_temp;
-    status.current_gear = g_current_gear;
+    status.reserved = 0;
     status.wheel_slip_state = g_wheel_slip;
 
-    LOG_INF(">>> [RX GET_STATUS] from Node 0x%02X -> Responding with telemetry (Speed: %u.%02u m/s, Curr: %u.%01u A)",
-            msg->source, status.current_speed / 100, status.current_speed % 100,
+    LOG_INF(">>> [RX GET_STATUS] from Node 0x%02X -> Responding with telemetry (Speed: %s%d.%03d m/s, Curr: %u.%01u A)",
+            msg->source,
+            (status.current_speed < 0) ? "-" : "",
+            abs((int)status.current_speed) / 1000, abs((int)status.current_speed) % 1000,
             status.motor_current / 10, status.motor_current % 10);
 
     deos_send_response(msg, DEOS_RESULT_SUCCESS, &status, sizeof(status));
@@ -545,7 +559,8 @@ int main(void)
     uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
                                   (1U << DEOS_SERVICE_TRACTION) |
                                   (1U << DEOS_SERVICE_CALIBRATION) |
-                                  (1U << DEOS_SERVICE_DIAGNOSTIC);
+                                  (1U << DEOS_SERVICE_DIAGNOSTIC) |
+                                  (1U << DEOS_SERVICE_MOTION);
     deos_set_node_info(DEOS_HW_TYPE_STM32H5, 1, 1, 0, 0x54524143 /* 'TRAC' */, supported_services);
 
     traction_calibration_init();
@@ -593,11 +608,11 @@ int main(void)
     deos_register_handler(DEOS_CLASS_NETWORK, DEOS_SERVICE_SYSTEM,
                           DEOS_CMD_SYSTEM_HEARTBEAT, handle_heartbeat, NULL);
 
-    /* Traction Functional Handlers */
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_TRACTION,
-                          DEOS_CMD_TRACTION_SET_TARGET_SPEED, handle_set_target_speed, NULL);
-    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_TRACTION,
-                          DEOS_CMD_TRACTION_SET_GEAR, handle_set_gear, NULL);
+    /* Unified Motion & Traction Functional Handlers */
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_CMD_VEL, handle_motion_cmd_vel, NULL);
+    deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_MOTION,
+                          DEOS_CMD_MOTION_SET_LINEAR_VEL, handle_motion_set_linear_vel, NULL);
     deos_register_handler(DEOS_CLASS_COMMAND, DEOS_SERVICE_TRACTION,
                           DEOS_CMD_TRACTION_SET_TORQUE_LIMIT, handle_set_torque_limit, NULL);
     deos_register_handler(DEOS_CLASS_REQUEST, DEOS_SERVICE_TRACTION,
@@ -642,18 +657,18 @@ int main(void)
         deos_state_t cur_state = deos_state_get();
         leds_update(cur_state, ms_counter);
 
-        /* 100 ms tasks: simulation dynamics */
+        /* 100 ms tasks: simulation dynamics (signed mm/s ramp: +/-200 mm/s per 100 ms) */
         if (ms_counter % 100 == 0) {
-            if ((cur_state == DEOS_STATE_ACTIVE || cur_state == DEOS_STATE_READY) &&
-                (g_current_gear == DEOS_GEAR_DRIVE || g_current_gear == DEOS_GEAR_REVERSE)) {
-                if (g_simulated_speed < g_target_speed) {
-                    g_simulated_speed += 20; /* +0.2 m/s ramp */
-                    if (g_simulated_speed > g_target_speed) g_simulated_speed = g_target_speed;
-                } else if (g_simulated_speed > g_target_speed) {
-                    if (g_simulated_speed >= 20) g_simulated_speed -= 20;
-                    else g_simulated_speed = 0;
+            if (cur_state == DEOS_STATE_ACTIVE || cur_state == DEOS_STATE_READY) {
+                int32_t diff = (int32_t)g_target_speed - (int32_t)g_simulated_speed;
+                if (diff > 200) {
+                    g_simulated_speed = (int16_t)(g_simulated_speed + 200);
+                } else if (diff < -200) {
+                    g_simulated_speed = (int16_t)(g_simulated_speed - 200);
+                } else {
+                    g_simulated_speed = g_target_speed;
                 }
-                g_motor_current = (g_simulated_speed > 0) ? 150 : 10; /* 15.0 A or 1.0 A idle */
+                g_motor_current = (g_simulated_speed != 0) ? 150 : 10; /* 15.0 A or 1.0 A idle */
             } else {
                 g_simulated_speed = 0;
                 g_motor_current = 0;

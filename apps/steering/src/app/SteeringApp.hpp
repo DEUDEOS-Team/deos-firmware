@@ -62,7 +62,9 @@ private:
                                 bool from_global_broadcast,
                                 void *ctx);
 
-    /* Functional Steering Command Handlers */
+    /* Functional Motion & Steering Command Handlers */
+    static int motion_cmd_vel_cb(const deos_message_t *msg, void *user_data);
+    static int motion_set_angular_vel_cb(const deos_message_t *msg, void *user_data);
     static int set_target_angle_cb(const deos_message_t *msg, void *user_data);
     static int set_mode_cb(const deos_message_t *msg, void *user_data);
     static int get_status_cb(const deos_message_t *msg, void *user_data);
@@ -85,6 +87,8 @@ private:
                           deos_node_id_t requester,
                           bool from_global_broadcast);
 
+    int handle_motion_cmd_vel(const deos_message_t *msg);
+    int handle_motion_set_angular_vel(const deos_message_t *msg);
     int handle_set_target_angle(const deos_message_t *msg);
     int handle_set_mode(const deos_message_t *msg);
     int handle_get_status(const deos_message_t *msg);
@@ -104,6 +108,8 @@ private:
     bool hall_runtime_fault_latched_{false};
     uint8_t steering_mode_{0U};
     int16_t chassis_yaw_rate_{0};
+    int16_t last_cmd_linear_x_mm_s_{0};
+    int16_t last_cmd_angular_z_mrad_s_{0};
 
     /* Calibration staging state (supports DRY_RUN and explicit CAL_SAVE_RESULT) */
     int64_t cal_pending_zero_counts_{0};

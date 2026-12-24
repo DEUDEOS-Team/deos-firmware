@@ -490,8 +490,9 @@ function renderTelemetry() {
   }
 
   if (traction) {
-    setBadge($('trac-gear'), traction.gear, traction.gear === 'DRIVE' ? 'ok' : 'info');
-    $('trac-speed').textContent = traction.speed.toFixed(2);
+    const dir = traction.speed > 0.005 ? 'FWD' : traction.speed < -0.005 ? 'REV' : 'STOP';
+    setBadge($('trac-gear'), dir, dir === 'FWD' ? 'ok' : dir === 'REV' ? 'warn' : 'info');
+    $('trac-speed').textContent = traction.speed.toFixed(3);
     $('trac-current').textContent = `${traction.current.toFixed(1)} A`;
     $('trac-slip').textContent = traction.slip ? 'SLIP' : 'OK';
     $('trac-mot-temp').textContent = `${traction.motTemp.toFixed(1)} °C`;
