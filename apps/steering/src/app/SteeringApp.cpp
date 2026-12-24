@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <deos/deos_codec.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
 #include <vehicle/topology.h>
@@ -289,7 +289,7 @@ int SteeringApp::cal_start_cb(const struct deos_calibration_start_payload *req,
     self->controller_.stop();
 
     if (!self->is_hardware_healthy() || !self->estimator_.is_configured()) {
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -310,19 +310,19 @@ int SteeringApp::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
     auto *self = static_cast<SteeringApp *>(ctx);
 
     if (!self->is_hardware_healthy() || !self->estimator_.is_configured()) {
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
     const domain::SteeringSensorSnapshot s = self->estimator_.get_snapshot();
     if (!s.encoder_ready || !s.hall_ready) {
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
     int64_t cur_counts = 0;
     if (self->estimator_.capture_raw_counts(cur_counts) != 0) {
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -393,7 +393,7 @@ int SteeringApp::cal_save_cb(void *ctx) {
      * zero reference in RAM only (skipped automatically by deos_cal on DRY_RUN).
      */
     self->estimator_.apply_zero_offset(zero);
-    deos_fault_clear(DEOS_FAULT_CAL_UNCALIBRATED);
+    deos_dtc_clear(DEOS_DTC_CAL_UNCALIBRATED);
     LOG_INF("STEERING_ZERO_CENTER homed in RAM (zero_offset_counts=%lld)",
             static_cast<long long>(zero));
     return 0;
@@ -409,7 +409,7 @@ int SteeringApp::cal_clear_cb(void *ctx) {
     k_mutex_unlock(&self->app_lock_);
 
     self->estimator_.clear_homing();
-    deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+    deos_dtc_raise(DEOS_DTC_CAL_UNCALIBRATED, DEOS_DTC_SEVERITY_WARNING);
     return 0;
 }
 
@@ -446,11 +446,11 @@ int SteeringApp::init() {
 
     if (watchdog_.was_reset_by_watchdog()) {
         LOG_ERR("!!! STEERING MCU RECOVERED FROM HARDWARE WATCHDOG RESET !!!");
-        deos_fault_raise(DEOS_FAULT_WATCHDOG_RESET, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_WATCHDOG_RESET, DEOS_DTC_SEVERITY_ERROR);
     }
     if (wdt_init_rc != 0) {
         LOG_ERR("Hardware IWDG init failed (%d); node held in INIT", wdt_init_rc);
-        deos_fault_raise(DEOS_FAULT_WATCHDOG_INIT_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_WATCHDOG_INIT_FAILED, DEOS_DTC_SEVERITY_ERROR);
     }
 
     const uint32_t supported_services = (1U << DEOS_SERVICE_SYSTEM) |
@@ -471,17 +471,17 @@ int SteeringApp::init() {
     /* #26: Escalate ERROR faults if encoder, Hall sensor, or motor driver failed init */
     if (!encoder_ok) {
         LOG_ERR("Raising ERROR fault: steering encoder not ready");
-        deos_fault_raise(STEERING_FAULT_ENCODER_NOT_READY, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(STEERING_FAULT_ENCODER_NOT_READY, DEOS_DTC_SEVERITY_ERROR);
         enc_runtime_fault_latched_ = true;
     }
     if (!hall_ok) {
         LOG_ERR("Raising ERROR fault: Hall center-zero sensor not ready");
-        deos_fault_raise(STEERING_FAULT_HALL_NOT_READY, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(STEERING_FAULT_HALL_NOT_READY, DEOS_DTC_SEVERITY_ERROR);
         hall_runtime_fault_latched_ = true;
     }
     if (motor_rc != 0) {
         LOG_ERR("Raising ERROR fault: steering motor driver not ready (%d)", motor_rc);
-        deos_fault_raise(STEERING_FAULT_MOTOR_NOT_READY, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(STEERING_FAULT_MOTOR_NOT_READY, DEOS_DTC_SEVERITY_ERROR);
     }
 
     /* Load persisted GCS config (NVS key 0x0220, schema v2 / v1) & register calibration */
@@ -499,7 +499,7 @@ int SteeringApp::init() {
     deos_cal_register_routine(&ops, this);
 
     /* Incremental homing is required on every power cycle (#22) */
-    deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+    deos_dtc_raise(DEOS_DTC_CAL_UNCALIBRATED, DEOS_DTC_SEVERITY_WARNING);
 
     /* Unified Motion (SETPOINT), Steering Telemetry & Ground Control Parameter Handlers */
     deos_register_handler(DEOS_CLASS_SETPOINT, DEOS_SERVICE_MOTION,
@@ -536,7 +536,7 @@ int SteeringApp::init() {
         const int wdt_start_rc = watchdog_.start();
         if (wdt_start_rc != 0) {
             LOG_ERR("Hardware IWDG failed to start (%d); holding in INIT", wdt_start_rc);
-            deos_fault_raise(DEOS_FAULT_WATCHDOG_INIT_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_WATCHDOG_INIT_FAILED, DEOS_DTC_SEVERITY_ERROR);
         }
     }
 
@@ -567,13 +567,13 @@ void SteeringApp::run() {
         if (can_transport_.consume_bus_off_event()) {
             controller_.stop();
             LOG_ERR("CAN-FD entered BUS_OFF; cutting actuator output -> FAULT");
-            deos_fault_raise(DEOS_FAULT_CAN_BUS_OFF, DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise(DEOS_DTC_CAN_BUS_OFF, DEOS_DTC_SEVERITY_CRITICAL);
         }
 
         if (atomic_cas(&unconfigured_arm_attempt_, 1, 0)) {
             controller_.stop();
             LOG_ERR("Arming attempted while steering mechanical constants are unconfigured -> FAULT");
-            deos_fault_raise(DEOS_FAULT_INVALID_CONFIGURATION, DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise(DEOS_DTC_INVALID_CONFIGURATION, DEOS_DTC_SEVERITY_CRITICAL);
         }
 
         deos_state_t cur_state = deos_state_get();
@@ -587,30 +587,30 @@ void SteeringApp::run() {
         if (upd.encoder_fault || upd.hall_fault) {
             controller_.stop();
             atomic_set(&sensors_healthy_, 0);
-            const deos_fault_severity_t sev =
+            const deos_dtc_severity_t sev =
                 (cur_state == DEOS_STATE_ACTIVE || cur_state == DEOS_STATE_READY)
-                    ? DEOS_FAULT_SEVERITY_CRITICAL
-                    : DEOS_FAULT_SEVERITY_ERROR;
+                    ? DEOS_DTC_SEVERITY_CRITICAL
+                    : DEOS_DTC_SEVERITY_ERROR;
 
             if (upd.encoder_fault &&
-                (!enc_runtime_fault_latched_ || sev == DEOS_FAULT_SEVERITY_CRITICAL)) {
+                (!enc_runtime_fault_latched_ || sev == DEOS_DTC_SEVERITY_CRITICAL)) {
                 enc_runtime_fault_latched_ = true;
                 LOG_ERR("Runtime steering encoder read failure (state=%s)",
                         deos_state_name(cur_state));
-                deos_fault_raise(STEERING_FAULT_ENCODER_NOT_READY, sev);
+                deos_dtc_raise(STEERING_FAULT_ENCODER_NOT_READY, sev);
             }
             if (upd.hall_fault &&
-                (!hall_runtime_fault_latched_ || sev == DEOS_FAULT_SEVERITY_CRITICAL)) {
+                (!hall_runtime_fault_latched_ || sev == DEOS_DTC_SEVERITY_CRITICAL)) {
                 hall_runtime_fault_latched_ = true;
                 LOG_ERR("Runtime Hall center-zero sensor read failure (state=%s)",
                         deos_state_name(cur_state));
-                deos_fault_raise(STEERING_FAULT_HALL_NOT_READY, sev);
+                deos_dtc_raise(STEERING_FAULT_HALL_NOT_READY, sev);
             }
             cur_state = deos_state_get();
         }
 
         if (upd.recalibrated) {
-            deos_fault_clear(DEOS_FAULT_CAL_UNCALIBRATED);
+            deos_dtc_clear(DEOS_DTC_CAL_UNCALIBRATED);
             (void)deos_cal_set_valid_mask(kCalValidBit);
         }
 
@@ -638,10 +638,10 @@ void SteeringApp::run() {
 
         if (ctrl_res == domain::ControlTickResult::OVERCURRENT) {
             LOG_ERR("Steering motor OVERCURRENT trip -> FAULT");
-            deos_fault_raise(STEERING_FAULT_OVERCURRENT, DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise(STEERING_FAULT_OVERCURRENT, DEOS_DTC_SEVERITY_CRITICAL);
         } else if (ctrl_res == domain::ControlTickResult::CMD_TIMEOUT) {
             LOG_ERR("Steering command timeout in ACTIVE -> FAULT");
-            deos_fault_raise(STEERING_FAULT_CMD_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise(STEERING_FAULT_CMD_TIMEOUT, DEOS_DTC_SEVERITY_CRITICAL);
         }
 
         deos_cal_tick();

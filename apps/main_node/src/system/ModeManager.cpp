@@ -1,7 +1,7 @@
 #include "ModeManager.hpp"
 #include "../network/AccessPolicy.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_frame.h>
 #include <deos/deos_state.h>
 #include <errno.h>
@@ -56,7 +56,7 @@ int ModeManager::set_mode(deos_mode_t new_mode, deos_node_id_t requester) {
         LOG_WRN("MODE(%s) from %s (0x%02X) rejected in state %s (must be STANDBY/SAFE/FAULT)",
                 mode_name(new_mode), deos_node_name(requester), requester,
                 deos_state_name(cur_state));
-        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return -EACCES;
     }
 
@@ -120,14 +120,14 @@ deos_result_t ModeManager::handle_set_mode(const deos_message_t *cmd,
     if (AccessPolicy::role_of(cmd->source) != AccessPolicy::Role::OPERATOR) {
         LOG_WRN("MODE command from unauthorized source %s (0x%02X) rejected",
                 deos_node_name(cmd->source), cmd->source);
-        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return DEOS_RESULT_NOT_ALLOWED;
     }
 
     if (cmd->payload_len != 1U) {
         LOG_WRN("MODE invalid payload len: %u (from %s 0x%02X)",
                 cmd->payload_len, deos_node_name(cmd->source), cmd->source);
-        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return DEOS_RESULT_INVALID_PARAMETER;
     }
 
@@ -136,7 +136,7 @@ deos_result_t ModeManager::handle_set_mode(const deos_message_t *cmd,
         LOG_WRN("MODE out-of-range value 0x%02X (from %s 0x%02X)",
                 static_cast<unsigned int>(cmd->payload[0]),
                 deos_node_name(cmd->source), cmd->source);
-        deos_fault_raise(DEOS_FAULT_MODE_CHANGE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_MODE_CHANGE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return DEOS_RESULT_OUT_OF_RANGE;
     }
 

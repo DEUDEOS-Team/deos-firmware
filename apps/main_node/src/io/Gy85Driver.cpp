@@ -142,9 +142,9 @@ bool Gy85Driver::has_magnetometer() const {
     return atomic_get(&mag_present_) != 0;
 }
 
-uint16_t Gy85Driver::last_fault_id() const {
-    const atomic_val_t id = atomic_get(&last_fault_id_);
-    return (id != 0) ? static_cast<uint16_t>(id) : static_cast<uint16_t>(DEOS_FAULT_IMU_READ_FAILED);
+uint16_t Gy85Driver::last_dtc_id() const {
+    const atomic_val_t id = atomic_get(&last_dtc_id_);
+    return (id != 0) ? static_cast<uint16_t>(id) : static_cast<uint16_t>(DEOS_DTC_IMU_READ_FAILED);
 }
 
 int Gy85Driver::init_adxl345() {
@@ -156,16 +156,16 @@ int Gy85Driver::init_adxl345() {
         if (dt_ms >= 35) {
             LOG_ERR("ADXL345 (0x%02X) I2C TIMEOUT (%lld ms, rc=%d) - SCL/SDA stuck LOW (check power/GND/wiring)",
                     kAdxl345Addr, dt_ms, rc);
-            atomic_set(&last_fault_id_, DEOS_FAULT_IMU_I2C_BUS_ERROR);
+            atomic_set(&last_dtc_id_, DEOS_DTC_IMU_I2C_BUS_ERROR);
         } else {
             LOG_ERR("ADXL345 (0x%02X) I2C NACK (%lld ms, rc=%d)", kAdxl345Addr, dt_ms, rc);
-            atomic_set(&last_fault_id_, DEOS_FAULT_IMU_ACCEL_NOT_FOUND);
+            atomic_set(&last_dtc_id_, DEOS_DTC_IMU_ACCEL_NOT_FOUND);
         }
         return rc;
     }
     if (devid != kAdxl345DevidVal) {
         LOG_ERR("ADXL345 DEVID mismatch: got 0x%02X, expected 0x%02X", devid, kAdxl345DevidVal);
-        atomic_set(&last_fault_id_, DEOS_FAULT_IMU_ACCEL_NOT_FOUND);
+        atomic_set(&last_dtc_id_, DEOS_DTC_IMU_ACCEL_NOT_FOUND);
         return -ENODEV;
     }
 
@@ -190,13 +190,13 @@ int Gy85Driver::init_itg3205() {
     int rc = i2c_reg_read_byte(i2c_dev_, kItg3205Addr, kItg3205RegWhoAmI, &who_am_i);
     if (rc != 0) {
         LOG_ERR("ITG3205 (0x%02X) I2C read WHO_AM_I failed: %d", kItg3205Addr, rc);
-        atomic_set(&last_fault_id_, DEOS_FAULT_IMU_GYRO_NOT_FOUND);
+        atomic_set(&last_dtc_id_, DEOS_DTC_IMU_GYRO_NOT_FOUND);
         return rc;
     }
     if ((who_am_i & kItg3205WhoAmIMask) != kItg3205WhoAmIVal) {
         LOG_ERR("ITG3205 WHO_AM_I mismatch: got 0x%02X, expected 0x%02X (masked)",
                 who_am_i, kItg3205WhoAmIVal);
-        atomic_set(&last_fault_id_, DEOS_FAULT_IMU_GYRO_NOT_FOUND);
+        atomic_set(&last_dtc_id_, DEOS_DTC_IMU_GYRO_NOT_FOUND);
         return -ENODEV;
     }
 
@@ -277,7 +277,7 @@ int Gy85Driver::init_locked(bool allow_bus_recovery) {
         LOG_ERR("GY-85 I2C bus (imu-i2c alias) is not available or not ready");
         atomic_set(&ready_, 0);
         atomic_set(&mag_present_, 0);
-        atomic_set(&last_fault_id_, DEOS_FAULT_IMU_I2C_BUS_ERROR);
+        atomic_set(&last_dtc_id_, DEOS_DTC_IMU_I2C_BUS_ERROR);
         return -ENODEV;
     }
 
@@ -311,7 +311,7 @@ int Gy85Driver::init_locked(bool allow_bus_recovery) {
 
     consecutive_errors_ = 0U;
     mag_consecutive_errors_ = 0U;
-    atomic_set(&last_fault_id_, DEOS_FAULT_ID_END_OF_LIST);
+    atomic_set(&last_dtc_id_, DEOS_DTC_ID_END_OF_LIST);
     atomic_set(&ready_, 1);
 
     const char *mag_name = (mag_type_ == MagType::HMC5883L) ? "HMC5883L (0x1E)"
@@ -426,7 +426,7 @@ int Gy85Driver::read_sample(struct deos_imu_all_payload &out) {
     }
 
     if (rc != 0) {
-        atomic_set(&last_fault_id_, DEOS_FAULT_IMU_READ_FAILED);
+        atomic_set(&last_dtc_id_, DEOS_DTC_IMU_READ_FAILED);
         consecutive_errors_++;
         if (consecutive_errors_ >= kBusRecoveryErrorThreshold) {
             try_recover_bus_locked(k_uptime_get());

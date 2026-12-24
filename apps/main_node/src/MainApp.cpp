@@ -3,7 +3,7 @@
 #include "network/AccessPolicy.hpp"
 
 #include <deos/deos_cal.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <errno.h>
@@ -62,7 +62,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
             LOG_WRN("ROS_BRIDGE %s -> %s rejected in mode %s (AUTONOMOUS mode required)",
                     deos_state_name(current_state), deos_state_name(requested_state),
                     ModeManager::mode_name(mode_manager_.get_mode()));
-            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
             return -EACCES;
         }
         if ((current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) ||
@@ -70,7 +70,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
              requested_state == DEOS_STATE_STANDBY)) {
             LOG_WRN("ROS_BRIDGE not permitted for %s -> %s (operator action required)",
                     deos_state_name(current_state), deos_state_name(requested_state));
-            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
             return -EACCES;
         }
     }
@@ -79,7 +79,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (!estop_coordinator_.allows_state_transition(current_state, requested_state)) {
         LOG_WRN("Transition %s -> %s rejected: physical E-STOP interlock is active",
                 deos_state_name(current_state), deos_state_name(requested_state));
-        deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
         return -EACCES;
     }
 
@@ -87,19 +87,19 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (current_state == DEOS_STATE_STANDBY && requested_state == DEOS_STATE_READY) {
         if (mode_manager_.get_mode() == DEOS_MODE_SERVICE) {
             LOG_WRN("STANDBY -> READY rejected in SERVICE mode (switch mode before arming)");
-            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
             return -EACCES;
         }
 #if defined(CONFIG_WATCHDOG)
         if (!hw_watchdog_.is_active()) {
             LOG_ERR("STANDBY -> READY rejected: hardware IWDG is not active");
-            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_ERROR);
             return -EACCES;
         }
 #endif
         if (!node_supervisor_.are_all_critical_nodes_ready()) {
             LOG_WRN("STANDBY -> READY rejected: critical nodes not all subscribed in STANDBY");
-            deos_fault_raise(DEOS_FAULT_ARMING_BLOCKED_ECU_NOT_READY, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_ARMING_BLOCKED_ECU_NOT_READY, DEOS_DTC_SEVERITY_WARNING);
             return -EACCES;
         }
     }
@@ -108,7 +108,7 @@ int MainApp::validate_state_transition(deos_state_t current_state,
     if (current_state == DEOS_STATE_READY && requested_state == DEOS_STATE_ACTIVE) {
         if (mode_manager_.is_autonomous_mode() && !node_supervisor_.is_autonomy_link_alive()) {
             LOG_WRN("READY -> ACTIVE rejected in AUTONOMOUS mode: ROS_BRIDGE link not alive");
-            deos_fault_raise(DEOS_FAULT_STATE_TRANSITION_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_STATE_TRANSITION_REJECTED, DEOS_DTC_SEVERITY_WARNING);
             return -EACCES;
         }
     }
@@ -128,7 +128,7 @@ void MainApp::on_state_changed(deos_state_t old_state,
     /* Record diagnostic escalation fault on MAIN_STM32 when a remote CAN ECU triggers FAULT */
     if (new_state == DEOS_STATE_FAULT &&
         TransportManager::routing_policy(requester) == DEOS_TRANSPORT_CAN_FD) {
-        deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_REMOTE_ECU_FAULT_ESCALATION, DEOS_DTC_SEVERITY_ERROR);
     }
 
     /*
@@ -204,7 +204,7 @@ int MainApp::init() {
     const int storage_rc = deos_storage_init();
     if (storage_rc != 0) {
         LOG_WRN("DEOS NVS storage init returned %d (calibration persistence degraded)", storage_rc);
-        deos_fault_raise(DEOS_FAULT_LOCAL_STORAGE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_LOCAL_STORAGE_ERROR, DEOS_DTC_SEVERITY_ERROR);
     }
 
     /* Register subsystem handlers before starting transports or core */
@@ -266,7 +266,7 @@ void MainApp::run() {
     const int wdt_rc = hw_watchdog_.start();
     if (wdt_rc != 0) {
         LOG_ERR("Hardware IWDG failed to start (%d); arming blocked until resolved", wdt_rc);
-        deos_fault_raise(DEOS_FAULT_WATCHDOG_INIT_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_WATCHDOG_INIT_FAILED, DEOS_DTC_SEVERITY_ERROR);
     }
 
     while (1) {

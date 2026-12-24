@@ -5,11 +5,11 @@ context_schema: 1
 purpose: canonical-first-pass-context-for-code-agents
 repository: DEUDEOS-Team/deos-firmware
 snapshot:
-  firmware: baf737d70d90e5cd5031f5f649d99a0a3f5a587b
-  docs: cb696df47d58868f406c3f509b413630a2b4dd8e
-  deos_core: 958fa80a386329741d435a2e79d8d2c83a719b9b
-  deos_protocol: 7b96848cefb22e1aa022f06d857286ecb57bc191
-  deos_transport_can: 0717d75167e35cd89f3617cda0dc2b7189149a19
+  firmware: 31f1f77177d7c3ba2a53ff367d4ac59094e476f6
+  docs: c36c2329f63d0db5e48c441b29111c75efcd7eae
+  deos_core: 93efe6e0559cb7e0a87fecff47dc91134bec3d0d
+  deos_protocol: a01ed304a6d7eb85e5c9bad39afb2a5ed58e0831
+  deos_transport_can: 587fc0650a5db989654913385c95415109c8b621
 confidence_rule: source-code-overrides-this-file
 ```
 
@@ -80,7 +80,7 @@ Canonical lookup paths:
 - message and payload structs: `lib/deos_protocol/include/deos/deos_types.h`
 - public runtime API: `lib/deos_core/include/deos/deos.h`
 - universal frame: `lib/deos_protocol/include/deos/deos_frame.h`
-- fault IDs/API: `lib/deos_core/include/deos/deos_fault.h`
+- DTC (Diagnostic Trouble Code) IDs/API: `lib/deos_core/include/deos/deos_dtc.h` (global `deos_dtc_id_t` in `deos_icd.h`)
 - calibration engine API: `lib/deos_core/include/deos/deos_cal.h`
 - centralized state machine API: `lib/deos_core/include/deos/deos_state.h`
 - optional NVS + CRC32 storage API: `lib/deos_core/include/deos/deos_storage.h`
@@ -131,7 +131,7 @@ Never serialize C enums or unpacked structs by assuming host ABI size. Wire payl
 ```yaml
 # Platform Services (0x00..0x03) — Pattern A (command IDs disambiguated by Message Class)
 SYSTEM_0x00: {STATE: 0x01, MODE: 0x02, NODE_INFO: 0x03, HEARTBEAT: 0x04, PING: 0x05, SUBSCRIBE: 0x06, UNSUBSCRIBE: 0x07}
-DIAGNOSTIC_0x01: {FAULTS: 0x01, CLEAR_FAULTS: 0x02, NET_STATS: 0x03, FAULT_EVENT: 0x04}
+DIAGNOSTIC_0x01: {DTC: 0x01, CLEAR_DTCS: 0x02, NET_STATS: 0x03} # 0x01: REQ->11B RESP (50ms) & unsolicited 10B EVENT on state/severity change; 0x02: 0B all / 2B single
 CALIBRATION_0x02: {STATUS: 0x01, START: 0x02, ABORT: 0x03, SAVE_RESULT: 0x04, CLEAR_RESULT: 0x05}
 PARAMETERS_0x03: {READ: 0x01, WRITE: 0x02, SAVE: 0x03, RESTORE_DEFAULTS: 0x04}
 # Vehicle Domain Services (0x04..0x0A)
@@ -161,7 +161,7 @@ deos_init(config)
 
 Rules:
 
-- `deos_init` registers the primary local node and initializes faults (including edge-triggered `ERROR`/`CRITICAL` unicast `DEOS_CMD_DIAG_FAULT_EVENT (0x04, DEOS_CLASS_EVENT)` push to targets registered via `deos_fault_add_event_target()` from `apps/common/include/vehicle/topology.h`, guarded against pre-`deos_start()`, transport TX self-faults, and recursion), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_NET_STATS (0x03)` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions (periodic AND automatic FNV-1a 32-bit hash-based `ON_CHANGE (period_ms = 0xFFFF)` sampled every 50 ms on any telemetry handler without extra application notify code).
+- `deos_init` registers the primary local node and initializes DTCs (`deos_dtc.c`: default `DEOS_MAX_DTC_RECORDS=32`, priority-ordered eviction when full + guaranteed `CRITICAL` escalation, no severity downgrade while `ACTIVE`/`LATCHED`, 5 s console log throttling, thread-local re-entrancy guard, self-fault TX suppression, 300 ms post-`deos_start()` boot-pending flush, unsolicited 10 B `DEOS_CLASS_EVENT / DEOS_CMD_DIAG_DTC (0x01)` push on create / state change / severity escalation with severity-mapped priority [`CRITICAL=EMERGENCY`, `ERROR=STATUS`, `WARNING=LOW`, `INFO=BACKGROUND`] to `DEOS_VEHICLE_DTC_EVENT_TARGETS` from `apps/common/include/vehicle/topology.h`, standard v2.0 11 B `[0x00, 10 B]` `RESPONSE` dump @ 50 ms pacing, and `CLEAR_DTCS (0x02)` supporting both 0 B clear-all and 2 B single `dtc_id` LE), dispatch, router, per-transport atomic network stats (`DEOS_CMD_DIAG_NET_STATS (0x03)` auto-handled in `deos_dispatch_local` / `deos_network.c`, returning 30 B `deos_diag_net_stats_resp_payload` for a single registered `transport_id`, `DEOS_RESULT_UNSUPPORTED` for an unregistered physical transport, or a 20 ms-paced list of registered physical transports + `0xFF` sentinel when queried with 0 B / `0xFF`), and subscriptions (periodic AND automatic FNV-1a 32-bit hash-based `ON_CHANGE (period_ms = 0xFFFF)` sampled every 50 ms on any telemetry handler without extra application notify code).
 - Compile-time response enforcement: register `REQUEST`/subscribable telemetry with `deos_register_telemetry_handler[_for_node](svc, cmd, fn, ctx)` (callback fills raw payload and returns `deos_result_t`; core automatically sends `RESPONSE [res, payload]` on `REQUEST` and raw `STATUS` on subscription/ON_CHANGE), register discrete `COMMAND` handlers with `deos_register_command_handler[_for_node](svc, cmd, fn, ctx)` (core automatically sends `RESPONSE [res, optional_body]` on unicast and stays silent on broadcast), and use `deos_register_handler[_for_node](svc, cmd, fn)` for fire-and-forget `SETPOINT`/`STATUS`/`EVENT`/`RESPONSE` handlers.
 - Hosted nodes require `hosted_nodes_enabled=true`; register them before `deos_start`.
 - `deos_send` sends as the primary node. `deos_send_from_node` requires the source to be a registered local node.
@@ -297,10 +297,10 @@ mode: active CAN-FD diagnostic node + bidirectional CAN-FD <-> User USB CDC ACM 
 transport: direct Zephyr CAN API + deos_can_codec + USB CDC ACM (ring_buf, no deos_core runtime)
 board_overlays: [nucleo_h563zi, nucleo_h7a3zi_q]
 active_subscriptions: "none (host/UI-driven; node only forwards host SUBSCRIBE requests)"
-fault_queries: "On-command DIAGNOSTIC (0x01) / FAULTS (0x01): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
+fault_queries: "On-command DIAGNOSTIC (0x01) / DTC (0x01): host broadcast (0xFE/0xFF/0xF0) fans out staggered (150 ms) unicast requests to all 8 vehicle nodes; unicast requests forward directly as DIAG_TOOL (0xF0)"
 ```
 
-Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. Does not initiate any automatic subscriptions on boot (subscriptions are opened solely by the host/UI). Fault querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x01)` / `FAULTS (0x01)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `FAULTS` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `FAULTS` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded fault names (`deos_fault_name`) / `END_OF_FAULT_LIST`, and `IMU` (`ALL_DATA`/`ACCEL`/`GYRO`/`MAG`) telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
+Active copy of `apps/diagnosis_control_node` that preserves all bidirectional CAN-FD <-> User USB CDC ACM bridging (DEOS Linker / LoRa L2 framing, automatic `Flag=0x02` ACK on `Flag=0x01`, and `GROUND_CONTROL (0x02)` -> `DIAG_TOOL (0xF0)` source normalization on CAN-FD) and SPI microSD JSONL logging while acting on the CAN-FD bus as `DEOS_NODE_DIAG_TOOL (0xF0)`. Does not initiate any automatic subscriptions on boot (subscriptions are opened solely by the host/UI). DTC querying is strictly on-command: when the host sends a `REQUEST` / `DIAGNOSTIC (0x01)` / `DTC (0x01)` frame addressed to `CAN_BROADCAST (0xFE)`, `GLOBAL_BROADCAST (0xFF)`, or `DIAG_TOOL (0xF0)`, the node fans out staggered (150 ms) unicast `DTC` requests across all 8 queryable vehicle nodes (`MAIN_STM32`, `TRACTION`, `STEERING`, `BRAKE`, `IMU`, `BMS_MAIN`, `BMS_AUX`, `BMS_GATEWAY`); unicast `DTC` frames are sent directly to the target node as `DIAG_TOOL (0xF0)`. Outbound frames are mirrored to USB/SD, and `SUBSCRIBE` ACKs, decoded DTC names (`deos_dtc_name` / `deos_dtc_state_name`) / `END_OF_LIST` (11 B `[res, 10 B]` `RESPONSE` and 10 B raw `EVENT`), and `IMU` (`ALL_DATA`/`ACCEL`/`GYRO`/`MAG`) telemetry are logged to the ST-Link console in addition to streaming all frames over USB.
 
 ### steering
 

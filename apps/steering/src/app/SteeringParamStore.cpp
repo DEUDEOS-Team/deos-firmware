@@ -5,7 +5,7 @@
 #include <string.h>
 #include <deos/deos_cal.h>
 #include <deos/deos_codec.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <zephyr/logging/log.h>
@@ -108,17 +108,17 @@ void SteeringParamStore::reset_runtime_defaults() {
 
 void SteeringParamStore::sync_config_faults(bool cpr_mismatch) {
     if (cpr_mismatch) {
-        deos_fault_raise(STEERING_FAULT_CPR_MISMATCH, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(STEERING_FAULT_CPR_MISMATCH, DEOS_DTC_SEVERITY_ERROR);
     } else {
-        deos_fault_clear(STEERING_FAULT_CPR_MISMATCH);
+        deos_dtc_clear(STEERING_FAULT_CPR_MISMATCH);
     }
 
     if (estimator_.is_configured()) {
         if (!cpr_mismatch) {
-            deos_fault_clear(DEOS_FAULT_INVALID_CONFIGURATION);
+            deos_dtc_clear(DEOS_DTC_INVALID_CONFIGURATION);
         }
     } else {
-        deos_fault_raise(DEOS_FAULT_INVALID_CONFIGURATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_INVALID_CONFIGURATION, DEOS_DTC_SEVERITY_ERROR);
     }
 }
 
@@ -179,11 +179,11 @@ void SteeringParamStore::init() {
 
     if (load_rc == -EBADMSG) {
         LOG_ERR("Corrupt steering config in NVS; keeping unconfigured (0/NaN)");
-        deos_fault_raise(DEOS_FAULT_CAL_DATA_CORRUPT, DEOS_FAULT_SEVERITY_ERROR);
-        deos_fault_raise(DEOS_FAULT_INVALID_CONFIGURATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_CAL_DATA_CORRUPT, DEOS_DTC_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_INVALID_CONFIGURATION, DEOS_DTC_SEVERITY_ERROR);
     } else {
         LOG_WRN("No GCS mechanical config in NVS (0/NaN); holding INVALID_CONFIGURATION");
-        deos_fault_raise(DEOS_FAULT_INVALID_CONFIGURATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_INVALID_CONFIGURATION, DEOS_DTC_SEVERITY_ERROR);
     }
 }
 
@@ -251,12 +251,12 @@ void SteeringParamStore::execute_nvs_work() {
         const int rc = deos_storage_save(kHwCfgNvsKey, kHwCfgSchemaVerV2, &cfg, sizeof(cfg));
         if (rc != 0) {
             LOG_ERR("Failed to save steering parameters to NVS: %d", rc);
-            deos_fault_raise(DEOS_FAULT_LOCAL_STORAGE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_LOCAL_STORAGE_ERROR, DEOS_DTC_SEVERITY_ERROR);
             deos_send_response(&req, DEOS_RESULT_INTERNAL_ERROR, nullptr, 0);
         } else {
-            deos_fault_clear(DEOS_FAULT_LOCAL_STORAGE_ERROR);
-            deos_fault_clear(DEOS_FAULT_INVALID_CONFIGURATION);
-            deos_fault_clear(DEOS_FAULT_CAL_DATA_CORRUPT);
+            deos_dtc_clear(DEOS_DTC_LOCAL_STORAGE_ERROR);
+            deos_dtc_clear(DEOS_DTC_INVALID_CONFIGURATION);
+            deos_dtc_clear(DEOS_DTC_CAL_DATA_CORRUPT);
             LOG_INF("Saved GCS steering parameters (v2) to NVS (CPR=%u)", cfg.hw.encoder_cpr);
             deos_send_response(&req, DEOS_RESULT_SUCCESS, nullptr, 0);
         }
@@ -264,7 +264,7 @@ void SteeringParamStore::execute_nvs_work() {
         const int rc = deos_storage_delete(kHwCfgNvsKey);
         if (rc != 0 && rc != -ENOENT) {
             LOG_ERR("Failed to delete steering parameters from NVS: %d", rc);
-            deos_fault_raise(DEOS_FAULT_LOCAL_STORAGE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_LOCAL_STORAGE_ERROR, DEOS_DTC_SEVERITY_ERROR);
             deos_send_response(&req, DEOS_RESULT_INTERNAL_ERROR, nullptr, 0);
         } else {
             LOG_INF("Cleared NVS parameters & restored defaults; mechanical config now 0/NaN");

@@ -2,7 +2,7 @@
 #define DEOS_VEHICLE_TOPOLOGY_H
 
 #include <deos/deos.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_icd.h>
 #include <stddef.h>
 
@@ -18,27 +18,27 @@ extern "C" {
  * Centralizes vehicle-level observer node lists so neither deos_core nor
  * individual applications hardcode notification targets:
  *
- * - DEOS_VEHICLE_FAULT_EVENT_TARGETS:
- *   Observer nodes that receive automatic, edge-triggered unicast
- *   DEOS_CMD_DIAG_FAULT_EVENT (0x04, DEOS_CLASS_EVENT, 10 B payload, no
- *   END_OF_LIST) notifications whenever any node newly activates or escalates
- *   an ERROR or CRITICAL fault.
+ * - DEOS_VEHICLE_DTC_EVENT_TARGETS:
+ *   Observer nodes that receive automatic, unsolicited unicast
+ *   DEOS_CMD_DIAG_DTC (0x01, DEOS_CLASS_EVENT, 10 B raw record, no
+ *   END_OF_LIST) notifications whenever any node creates a DTC, changes its
+ *   state (INACTIVE <-> ACTIVE <-> LATCHED), or escalates its severity.
  */
-#define DEOS_VEHICLE_FAULT_EVENT_TARGETS \
+#define DEOS_VEHICLE_DTC_EVENT_TARGETS \
     { DEOS_NODE_GROUND_CONTROL }
 
 /**
- * @brief Register DEOS_VEHICLE_FAULT_EVENT_TARGETS as automatic ERROR/CRITICAL
- *        DEOS_CMD_DIAG_FAULT_EVENT recipients in deos_fault.
+ * @brief Register DEOS_VEHICLE_DTC_EVENT_TARGETS as automatic DTC event
+ *        recipients in deos_dtc.
  */
-static inline void deos_vehicle_configure_fault_event_targets(void)
+static inline void deos_vehicle_configure_dtc_event_targets(void)
 {
-    static const deos_node_id_t targets[] = DEOS_VEHICLE_FAULT_EVENT_TARGETS;
+    static const deos_node_id_t targets[] = DEOS_VEHICLE_DTC_EVENT_TARGETS;
     const size_t count = sizeof(targets) / sizeof(targets[0]);
 
-    (void)deos_fault_clear_event_targets();
+    (void)deos_dtc_clear_event_targets();
     for (size_t i = 0U; i < count; i++) {
-        (void)deos_fault_add_event_target(targets[i]);
+        (void)deos_dtc_add_event_target(targets[i]);
     }
 }
 
@@ -49,7 +49,7 @@ static inline void deos_vehicle_configure_fault_event_targets(void)
  */
 static inline void deos_vehicle_configure_topology(void)
 {
-    deos_vehicle_configure_fault_event_targets();
+    deos_vehicle_configure_dtc_event_targets();
 }
 
 #ifdef __cplusplus

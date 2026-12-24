@@ -1,7 +1,7 @@
 #include "bms_device.hpp"
 
 #include <deos/deos.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <errno.h>
 #include <limits.h>
@@ -15,19 +15,19 @@ namespace {
 struct AlarmMapping {
     uint8_t bit;
     uint16_t fault_id;
-    deos_fault_severity_t severity;
+    deos_dtc_severity_t severity;
 };
 
 constexpr uint8_t kCriticalAlarmMask = 0x3FU; /* Bits 0..5: all CRITICAL Daly 0x98 faults */
 
 constexpr AlarmMapping kAlarmMappings[] = {
-    {0U, DEOS_FAULT_BMS_PACK_OVERVOLTAGE,      DEOS_FAULT_SEVERITY_CRITICAL},
-    {1U, DEOS_FAULT_BMS_PACK_UNDERVOLTAGE,     DEOS_FAULT_SEVERITY_CRITICAL},
-    {2U, DEOS_FAULT_BMS_CHARGE_OVERCURRENT,    DEOS_FAULT_SEVERITY_CRITICAL},
-    {3U, DEOS_FAULT_BMS_DISCHARGE_OVERCURRENT, DEOS_FAULT_SEVERITY_CRITICAL},
-    {4U, DEOS_FAULT_BMS_OVERTEMPERATURE,       DEOS_FAULT_SEVERITY_CRITICAL},
-    {5U, DEOS_FAULT_BMS_UNDERTEMPERATURE,      DEOS_FAULT_SEVERITY_CRITICAL},
-    {6U, DEOS_FAULT_BMS_INTERNAL_ERROR,        DEOS_FAULT_SEVERITY_ERROR},
+    {0U, DEOS_DTC_BMS_PACK_OVERVOLTAGE,      DEOS_DTC_SEVERITY_CRITICAL},
+    {1U, DEOS_DTC_BMS_PACK_UNDERVOLTAGE,     DEOS_DTC_SEVERITY_CRITICAL},
+    {2U, DEOS_DTC_BMS_CHARGE_OVERCURRENT,    DEOS_DTC_SEVERITY_CRITICAL},
+    {3U, DEOS_DTC_BMS_DISCHARGE_OVERCURRENT, DEOS_DTC_SEVERITY_CRITICAL},
+    {4U, DEOS_DTC_BMS_OVERTEMPERATURE,       DEOS_DTC_SEVERITY_CRITICAL},
+    {5U, DEOS_DTC_BMS_UNDERTEMPERATURE,      DEOS_DTC_SEVERITY_CRITICAL},
+    {6U, DEOS_DTC_BMS_INTERNAL_ERROR,        DEOS_DTC_SEVERITY_ERROR},
 };
 
 uint8_t pack_alarm_mask(const DalyAlarmInfo &info) {
@@ -192,32 +192,32 @@ void BmsDevice::checkCommStatus(int64_t now_ms, int64_t start_time_ms) {
     k_mutex_unlock(&lock_);
 
     const uint16_t gw_fault_id = (daly_board_number_ == DALY_BOARD_MAIN)
-                                     ? DEOS_FAULT_GW_MAIN_COMM_LOST
-                                     : DEOS_FAULT_GW_AUX_COMM_LOST;
+                                     ? DEOS_DTC_GW_MAIN_COMM_LOST
+                                     : DEOS_DTC_GW_AUX_COMM_LOST;
 
     if (raise_gw_lost) {
-        deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id,
+                                  DEOS_DTC_SEVERITY_ERROR);
         if (raise_bms_critical) {
-            deos_fault_raise_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT,
-                                      DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise_for_node(deos_node_id_, DEOS_DTC_COMMUNICATION_TIMEOUT,
+                                      DEOS_DTC_SEVERITY_CRITICAL);
         }
         LOG_ERR("BMS Board %u (0x%02X) Comm Lost! Fault 0x%04X (critical=%d)",
                 daly_board_number_, static_cast<unsigned>(deos_node_id_),
                 gw_fault_id, raise_bms_critical ? 1 : 0);
     } else if (recheck_cleared_fault) {
-        if (!deos_fault_is_active_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id)) {
-            deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id,
-                                      DEOS_FAULT_SEVERITY_ERROR);
+        if (!deos_dtc_is_active_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id)) {
+            deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id,
+                                      DEOS_DTC_SEVERITY_ERROR);
         }
         if (was_ever_seen &&
-            !deos_fault_is_active_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT)) {
-            deos_fault_raise_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT,
-                                      DEOS_FAULT_SEVERITY_CRITICAL);
+            !deos_dtc_is_active_for_node(deos_node_id_, DEOS_DTC_COMMUNICATION_TIMEOUT)) {
+            deos_dtc_raise_for_node(deos_node_id_, DEOS_DTC_COMMUNICATION_TIMEOUT,
+                                      DEOS_DTC_SEVERITY_CRITICAL);
         }
     } else if (clear_faults) {
-        deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id);
-        deos_fault_set_inactive_for_node(deos_node_id_, DEOS_FAULT_COMMUNICATION_TIMEOUT);
+        deos_dtc_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, gw_fault_id);
+        deos_dtc_set_inactive_for_node(deos_node_id_, DEOS_DTC_COMMUNICATION_TIMEOUT);
         LOG_INF("BMS Board %u (0x%02X) Comm Restored (Fault 0x%04X inactive)",
                 daly_board_number_, static_cast<unsigned>(deos_node_id_), gw_fault_id);
     }
@@ -406,11 +406,11 @@ void BmsDevice::updateAlarms(const DalyAlarmInfo &info) {
         const uint8_t bit_mask = static_cast<uint8_t>(1U << entry.bit);
         if ((new_mask & bit_mask) != 0U) {
             if ((changed & bit_mask) != 0U ||
-                !deos_fault_is_active_for_node(deos_node_id_, entry.fault_id)) {
-                deos_fault_raise_for_node(deos_node_id_, entry.fault_id, entry.severity);
+                !deos_dtc_is_active_for_node(deos_node_id_, entry.fault_id)) {
+                deos_dtc_raise_for_node(deos_node_id_, entry.fault_id, entry.severity);
             }
         } else if ((changed & bit_mask) != 0U) {
-            deos_fault_set_inactive_for_node(deos_node_id_, entry.fault_id);
+            deos_dtc_set_inactive_for_node(deos_node_id_, entry.fault_id);
         }
     }
 }

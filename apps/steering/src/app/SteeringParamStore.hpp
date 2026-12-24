@@ -17,7 +17,7 @@ namespace steering::app {
  *  - Asynchronous NVS persistence (k_work) of mechanical constants + PID/safety thresholds
  *    (key 0x0220, schema v2 with v1 migration; never zero_offset_counts, #22)
  *  - Strict payload-length and range validation (preventing watchdog disable or overflow)
- *  - DEOS_FAULT_INVALID_CONFIGURATION & STEERING_FAULT_CPR_MISMATCH synchronization (#21/#25)
+ *  - DEOS_DTC_INVALID_CONFIGURATION & STEERING_FAULT_CPR_MISMATCH synchronization (#21/#25)
  */
 class SteeringParamStore {
 public:

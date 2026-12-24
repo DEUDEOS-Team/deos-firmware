@@ -82,7 +82,7 @@ void CalibrationManager::on_cal_response(const deos_message_t *msg) {
         const auto *st = reinterpret_cast<const struct deos_calibration_status_payload *>(
             &msg->payload[1]);
         remote_cal_state_ = st->cal_state;
-        remote_fault_id_  = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st->last_fault_id));
+        remote_fault_id_  = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st->last_dtc_id));
         remote_status_valid_ = true;
     }
     k_mutex_unlock(&lock_);
@@ -105,7 +105,7 @@ void CalibrationManager::abort_cb(void *ctx) {
 int CalibrationManager::handle_start(const struct deos_calibration_start_payload *req,
                                      uint16_t *out_fault_id) {
     if (!estop_) {
-        *out_fault_id = DEOS_FAULT_INTERNAL_SOFTWARE_ERROR;
+        *out_fault_id = DEOS_DTC_INTERNAL_SOFTWARE_ERROR;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -114,14 +114,14 @@ int CalibrationManager::handle_start(const struct deos_calibration_start_payload
     if ((st != DEOS_STATE_STANDBY && st != DEOS_STATE_CALIBRATING) || estop) {
         LOG_WRN("ALL_AUTO rejected: state=%u, estop=%d",
                 static_cast<unsigned>(st), estop ? 1 : 0);
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
     /* Enforce global CALIBRATING state across the entire vehicle */
     if (st != DEOS_STATE_CALIBRATING) {
         if (deos_state_set(DEOS_STATE_CALIBRATING) != 0) {
-            *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+            *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
             return DEOS_CAL_STEP_FAILED;
         }
     }
@@ -144,7 +144,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
     if (!estop_ || estop_->is_estop_active() ||
         deos_state_get() != DEOS_STATE_CALIBRATING) {
         handle_abort();
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -208,7 +208,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
             phase_ = Phase::IDLE;
             k_mutex_unlock(&lock_);
             deos_state_set(DEOS_STATE_STANDBY);
-            *out_fault_id = DEOS_FAULT_COMMUNICATION_TIMEOUT;
+            *out_fault_id = DEOS_DTC_COMMUNICATION_TIMEOUT;
             return DEOS_CAL_STEP_FAILED;
         }
 
@@ -227,7 +227,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
         phase_ = Phase::IDLE;
         k_mutex_unlock(&lock_);
         deos_state_set(DEOS_STATE_STANDBY);
-        *out_fault_id = DEOS_FAULT_CAL_TIMEOUT;
+        *out_fault_id = DEOS_DTC_CAL_TIMEOUT;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -242,7 +242,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
             phase_ = Phase::IDLE;
             k_mutex_unlock(&lock_);
             deos_state_set(DEOS_STATE_STANDBY);
-            *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+            *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
             return DEOS_CAL_STEP_FAILED;
         }
         k_mutex_lock(&lock_, K_FOREVER);
@@ -260,7 +260,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
         struct deos_calibration_status_payload st = {};
         if (deos_cal_get_status_for_node(entry.node, &st) == 0) {
             target_state = st.cal_state;
-            target_fault = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st.last_fault_id));
+            target_fault = deos_get_u16_le(reinterpret_cast<const uint8_t *>(&st.last_dtc_id));
         }
     } else {
         if ((now_ms - last_poll) >= 200LL) {
@@ -294,7 +294,7 @@ int CalibrationManager::handle_step(uint8_t *progress_pct, uint8_t *step_id,
         phase_ = Phase::IDLE;
         k_mutex_unlock(&lock_);
         deos_state_set(DEOS_STATE_STANDBY);
-        *out_fault_id = (target_fault != 0) ? target_fault : DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = (target_fault != 0) ? target_fault : DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 

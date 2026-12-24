@@ -227,7 +227,7 @@ inline constexpr deos_mode_t kDefaultVehicleMode = DEOS_MODE_MANUAL;
  *
  * Arac AUTONOMOUS modda ve DEOS_STATE_ACTIVE durumundayken ROS_BRIDGE'den bu
  * sure boyunca wire-gecerli, taklit edilmemis herhangi bir DEOS mesaji veya
- * HEARTBEAT gelmezse DEOS_FAULT_AUTONOMY_TIMEOUT (CRITICAL) yukseltilir.
+ * HEARTBEAT gelmezse DEOS_DTC_AUTONOMY_TIMEOUT (CRITICAL) yukseltilir.
  */
 inline constexpr int64_t kAutonomyActiveTimeoutMs = 500;
 

@@ -281,7 +281,7 @@ export class DeosBusSimulator {
         service: 0x01, // DIAGNOSTIC
         source: f.src,
         destination: 0x02, // GROUND_CONTROL
-        command: 0x04, // FAULT_EVENT
+        command: 0x01, // DTC (DEOS_CLASS_EVENT)
         payload: new Uint8Array(buf),
       });
     }

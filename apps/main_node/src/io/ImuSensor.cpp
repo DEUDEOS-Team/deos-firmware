@@ -2,7 +2,7 @@
 
 #include <deos/deos.h>
 #include <deos/deos_cal.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <errno.h>
@@ -50,14 +50,14 @@ ImuSensor::ImuSensor(IImuDriver &driver) : driver_(driver) {
 int ImuSensor::read_compensated_sample(struct deos_imu_all_payload &out) {
     const int rc = driver_.read_sample(out);
     if (rc != 0) {
-        const uint16_t fault_id = driver_.last_fault_id();
+        const uint16_t fault_id = driver_.last_dtc_id();
         const atomic_val_t prev = atomic_set(&active_hw_fault_id_, static_cast<atomic_val_t>(fault_id));
         if (prev != static_cast<atomic_val_t>(fault_id)) {
             if (prev != 0) {
-                deos_fault_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
+                deos_dtc_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
             }
             LOG_ERR("IMU hardware read failed (%d); raising 0x%04X", rc, fault_id);
-            deos_fault_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_DTC_SEVERITY_ERROR);
         }
         return rc;
     }
@@ -65,12 +65,12 @@ int ImuSensor::read_compensated_sample(struct deos_imu_all_payload &out) {
     const atomic_val_t prev = atomic_set(&active_hw_fault_id_, 0);
     if (prev != 0) {
         LOG_INF("IMU hardware communication recovered");
-        deos_fault_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
+        deos_dtc_set_inactive_for_node(DEOS_NODE_IMU, static_cast<uint16_t>(prev));
         if (!driver_.has_magnetometer()) {
-            deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND,
-                                      DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise_for_node(DEOS_NODE_IMU, DEOS_DTC_IMU_MAG_NOT_FOUND,
+                                      DEOS_DTC_SEVERITY_WARNING);
         } else {
-            deos_fault_set_inactive_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND);
+            deos_dtc_set_inactive_for_node(DEOS_NODE_IMU, DEOS_DTC_IMU_MAG_NOT_FOUND);
         }
         if (deos_state_get_for_node(DEOS_NODE_IMU) == DEOS_STATE_INIT) {
             (void)deos_state_set_for_node(DEOS_NODE_IMU, DEOS_STATE_STANDBY);
@@ -179,7 +179,7 @@ int ImuSensor::cal_start_cb(const struct deos_calibration_start_payload *req,
 
     if (!self->driver_.is_ready() && self->driver_.init() != 0) {
         LOG_ERR("IMU_STATIC_BIAS rejected: GY-85 hardware is not ready");
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -204,7 +204,7 @@ int ImuSensor::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
     const int rc = self->driver_.read_sample(raw);
     if (rc != 0) {
         LOG_ERR("IMU_STATIC_BIAS aborted: sensor read failed (%d)", rc);
-        *out_fault_id = self->driver_.last_fault_id();
+        *out_fault_id = self->driver_.last_dtc_id();
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -236,7 +236,7 @@ int ImuSensor::cal_step_cb(uint8_t *progress_pct, uint8_t *step_id,
     if (spread_x > kMaxGyroSpread || spread_y > kMaxGyroSpread || spread_z > kMaxGyroSpread) {
         LOG_WRN("IMU_STATIC_BIAS rejected: excessive motion (gyro spread=(%d,%d,%d))",
                 spread_x, spread_y, spread_z);
-        *out_fault_id = DEOS_FAULT_CAL_SENSOR_NOISE;
+        *out_fault_id = DEOS_DTC_CAL_SENSOR_NOISE;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -273,8 +273,8 @@ int ImuSensor::cal_save_cb(void *ctx) {
     self->active_cal_ = self->pending_cal_;
     k_mutex_unlock(&self->cal_lock_);
 
-    deos_fault_clear_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED);
-    deos_fault_clear_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_DATA_CORRUPT);
+    deos_dtc_clear_for_node(DEOS_NODE_IMU, DEOS_DTC_CAL_UNCALIBRATED);
+    deos_dtc_clear_for_node(DEOS_NODE_IMU, DEOS_DTC_CAL_DATA_CORRUPT);
     return 0;
 }
 
@@ -290,8 +290,8 @@ int ImuSensor::cal_clear_cb(void *ctx) {
     k_mutex_unlock(&self->cal_lock_);
 
     memset(&self->pending_cal_, 0, sizeof(self->pending_cal_));
-    deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED,
-                              DEOS_FAULT_SEVERITY_WARNING);
+    deos_dtc_raise_for_node(DEOS_NODE_IMU, DEOS_DTC_CAL_UNCALIBRATED,
+                              DEOS_DTC_SEVERITY_WARNING);
     return 0;
 }
 
@@ -358,11 +358,11 @@ void ImuSensor::init() {
         deos_cal_set_valid_mask_for_node(DEOS_NODE_IMU, kImuCalValidBit);
         LOG_INF("Loaded IMU static bias from NVS");
     } else if (load_rc == -EBADMSG) {
-        deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_DATA_CORRUPT,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_IMU, DEOS_DTC_CAL_DATA_CORRUPT,
+                                  DEOS_DTC_SEVERITY_ERROR);
     } else {
-        deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_CAL_UNCALIBRATED,
-                                  DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise_for_node(DEOS_NODE_IMU, DEOS_DTC_CAL_UNCALIBRATED,
+                                  DEOS_DTC_SEVERITY_WARNING);
     }
 
     /* Probe and configure physical GY-85 IMU hardware over I2C */
@@ -370,16 +370,16 @@ void ImuSensor::init() {
     if (hw_rc == 0) {
         atomic_set(&active_hw_fault_id_, 0);
         if (!driver_.has_magnetometer()) {
-            deos_fault_raise_for_node(DEOS_NODE_IMU, DEOS_FAULT_IMU_MAG_NOT_FOUND,
-                                      DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise_for_node(DEOS_NODE_IMU, DEOS_DTC_IMU_MAG_NOT_FOUND,
+                                      DEOS_DTC_SEVERITY_WARNING);
         }
         /* IMU owns its own boot lifecycle: INIT -> STANDBY once hardware & NVS init succeed */
         (void)deos_state_set_for_node(DEOS_NODE_IMU, DEOS_STATE_STANDBY);
     } else {
-        const uint16_t fault_id = driver_.last_fault_id();
+        const uint16_t fault_id = driver_.last_dtc_id();
         atomic_set(&active_hw_fault_id_, static_cast<atomic_val_t>(fault_id));
         LOG_ERR("IMU hardware init failed (%d, fault=0x%04X); DEOS_NODE_IMU remains in INIT until sensor recovers",
                 hw_rc, fault_id);
-        deos_fault_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_IMU, fault_id, DEOS_DTC_SEVERITY_ERROR);
     }
 }

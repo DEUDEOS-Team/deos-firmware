@@ -3,7 +3,7 @@
 
 #include <deos/deos.h>
 #include <deos/deos_can.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
 #include <vehicle/topology.h>
@@ -124,9 +124,9 @@ int main(void) {
     const int wdt_rc = g_watchdog.start();
     if (wdt_rc != 0) {
         LOG_ERR("Hardware IWDG failed to start: %d", wdt_rc);
-        deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY,
-                                  DEOS_FAULT_WATCHDOG_INIT_FAILED,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY,
+                                  DEOS_DTC_WATCHDOG_INIT_FAILED,
+                                  DEOS_DTC_SEVERITY_ERROR);
     }
 
     LOG_INF("BMS Gateway ready.");

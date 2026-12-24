@@ -1,7 +1,7 @@
 #include "EthUdpTransport.hpp"
 #include "../AppConfig.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
 #include <sys/time.h>
@@ -25,7 +25,7 @@ int EthUdpTransport::send(const deos_message_t *msg) {
     if (k_msgq_put(&tx_q_, msg, K_NO_WAIT) != 0) {
         LOG_WRN("%s TX queue full, dropping message", cfg_.label);
         deos_net_stats_record_drop_queue_full(cfg_.transport_id);
-        deos_fault_raise(DEOS_FAULT_ETH_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_ETH_TX_QUEUE_FULL, DEOS_DTC_SEVERITY_WARNING);
         return -ENOSPC;
     }
     return 0;
@@ -58,7 +58,7 @@ void EthUdpTransport::tx_thread() {
         const int encoded_len = deos_frame_encode(&msg, tx_buf + 1, sizeof(tx_buf) - 1U);
         if (encoded_len <= 0) {
             LOG_ERR("%s failed to encode universal frame: %d", cfg_.label, encoded_len);
-            deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_INTERNAL_SOFTWARE_ERROR, DEOS_DTC_SEVERITY_ERROR);
             continue;
         }
 
@@ -66,7 +66,7 @@ void EthUdpTransport::tx_thread() {
         const int sent = zsock_send(sock_, tx_buf, static_cast<size_t>(encoded_len + 1), 0);
         if (sent < 0) {
             LOG_ERR("%s UDP send failed (%d)", cfg_.label, errno);
-            deos_fault_raise(DEOS_FAULT_ETH_TX_SEND_FAILED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_ETH_TX_SEND_FAILED, DEOS_DTC_SEVERITY_WARNING);
         } else {
             LOG_DBG("%s TX: [%s (0x%02X) -> %s (0x%02X)] Class: %s, Svc: %s, Cmd: 0x%02X, Len: %u",
                     cfg_.label,
@@ -96,7 +96,7 @@ void EthUdpTransport::rx_thread() {
                 continue;
             }
             LOG_ERR("%s UDP recv failed: %d", cfg_.label, errno);
-            deos_fault_raise(DEOS_FAULT_ETH_RX_RECV_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_ETH_RX_RECV_FAILED, DEOS_DTC_SEVERITY_ERROR);
             k_msleep(200);
             continue;
         }
@@ -111,7 +111,7 @@ void EthUdpTransport::rx_thread() {
             received != static_cast<int>(rx_len) + 1) {
             LOG_WRN("%s invalid UDP frame (len=%u, rx=%d)", cfg_.label, rx_len, received);
             deos_net_stats_record_crc_error(cfg_.transport_id);
-            deos_fault_raise(DEOS_FAULT_ETH_FRAME_DECODE_ERR, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_ETH_FRAME_DECODE_ERR, DEOS_DTC_SEVERITY_WARNING);
             continue;
         }
 
@@ -120,7 +120,7 @@ void EthUdpTransport::rx_thread() {
         if (dec_rc != 0) {
             LOG_WRN("%s corrupt DEOS frame (%d)", cfg_.label, dec_rc);
             deos_net_stats_record_crc_error(cfg_.transport_id);
-            deos_fault_raise(DEOS_FAULT_FRAME_DECODE_FAILED, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_FRAME_DECODE_FAILED, DEOS_DTC_SEVERITY_WARNING);
             continue;
         }
 
@@ -159,7 +159,7 @@ int EthUdpTransport::init() {
     if (sock_ < 0) {
         const int error = errno;
         LOG_ERR("%s failed to create UDP socket: %d", cfg_.label, error);
-        deos_fault_raise(DEOS_FAULT_ETH_SOCKET_CREATE_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_ETH_SOCKET_CREATE_FAILED, DEOS_DTC_SEVERITY_ERROR);
         return -error;
     }
 
@@ -171,7 +171,7 @@ int EthUdpTransport::init() {
                    sizeof(bind_addr)) < 0) {
         const int error = errno;
         LOG_ERR("%s failed to bind UDP port %u: %d", cfg_.label, cfg_.port, error);
-        deos_fault_raise(DEOS_FAULT_ETH_SOCKET_BIND_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_ETH_SOCKET_BIND_FAILED, DEOS_DTC_SEVERITY_ERROR);
         zsock_close(sock_);
         sock_ = -1;
         return -error;
@@ -183,7 +183,7 @@ int EthUdpTransport::init() {
         const int error = errno;
         LOG_ERR("%s failed to connect UDP peer %s:%u: %d",
                 cfg_.label, cfg_.peer_ipv4, cfg_.port, error);
-        deos_fault_raise(DEOS_FAULT_ETH_SOCKET_BIND_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_ETH_SOCKET_BIND_FAILED, DEOS_DTC_SEVERITY_ERROR);
         zsock_close(sock_);
         sock_ = -1;
         return -error;

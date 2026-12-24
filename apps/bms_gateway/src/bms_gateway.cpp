@@ -4,7 +4,7 @@
 #include "daly_parser.h"
 #include <deos/deos.h>
 #include <deos/deos_codec.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <errno.h>
 #include <string.h>
@@ -188,12 +188,12 @@ void BmsGateway::supervise() {
     if (deos_off && !deos_bus_off_active_) {
         deos_bus_off_active_ = true;
         LOG_ERR("DEOS CAN-FD Bus-Off detected!");
-        deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_FAULT_GW_FD_BUS_OFF,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_FD_BUS_OFF,
+                                  DEOS_DTC_SEVERITY_ERROR);
     } else if (!deos_off && deos_bus_off_active_) {
         deos_bus_off_active_ = false;
         LOG_INF("DEOS CAN-FD recovered from Bus-Off");
-        deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_FAULT_GW_FD_BUS_OFF);
+        deos_dtc_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_FD_BUS_OFF);
     }
 #if defined(CONFIG_CAN_MANUAL_RECOVERY_MODE)
     if (deos_off && can_deos_ && (now_ms - last_deos_recover_ms_) >= BMS_CAN_RECOVERY_COOLDOWN_MS) {
@@ -207,12 +207,12 @@ void BmsGateway::supervise() {
     if (daly_off && !daly_bus_off_active_) {
         daly_bus_off_active_ = true;
         LOG_ERR("Daly Classic CAN Bus-Off detected!");
-        deos_fault_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_FAULT_GW_CAN_BUS_OFF,
-                                  DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_CAN_BUS_OFF,
+                                  DEOS_DTC_SEVERITY_ERROR);
     } else if (!daly_off && daly_bus_off_active_) {
         daly_bus_off_active_ = false;
         LOG_INF("Daly Classic CAN recovered from Bus-Off");
-        deos_fault_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_FAULT_GW_CAN_BUS_OFF);
+        deos_dtc_set_inactive_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_DTC_GW_CAN_BUS_OFF);
     }
 #if defined(CONFIG_CAN_MANUAL_RECOVERY_MODE)
     if (daly_off && can_daly_ && (now_ms - last_daly_recover_ms_) >= BMS_CAN_RECOVERY_COOLDOWN_MS) {

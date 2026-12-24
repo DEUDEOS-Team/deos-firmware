@@ -54,7 +54,7 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
    deos_vehicle_configure_all_endpoint_state_sources();
    deos_vehicle_configure_topology();
    ```
-   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar. `deos_vehicle_configure_topology()` ise otomatik kenar-tetiklemeli `ERROR`/`CRITICAL` `FAULT_EVENT (0x04)` hedeflerini (`DEOS_VEHICLE_FAULT_EVENT_TARGETS`) core'a yükler.
+   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar. `deos_vehicle_configure_topology()` ise otomatik DTC olay (`DEOS_CMD_DIAG_DTC = 0x01`, `DEOS_CLASS_EVENT`) hedeflerini (`DEOS_VEHICLE_DTC_EVENT_TARGETS`) core'a yükler.
 6. **Durum callback'leri (`deos_state_set_callbacks`):**
    - `on_change`: `SAFE`, `FAULT`, `STANDBY` veya `CALIBRATING` durumuna geçildiğinde **aktüatör/motor/PWM çıkışını ağ paketinden ÖNCE derhal keser** (fail-safe).
    - `on_validate` (opsiyonel): düğüme özel geçiş ön koşulları (ör. kalibrasyon/donanım hazırlığı).
@@ -82,12 +82,12 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
 - **Komut Zaman Aşımı (Command Timeout Watchdog):**
   - Aktüatör düğümleri (`steering`, `brake`, `traction`), `ACTIVE` modda belirli süre boyunca (ör. parametre `CMD_TIMEOUT_MS`) yeni kontrol komutu gelmezse çıkışı güvenli pozisyona/sıfıra çekip fault yükseltmelidir.
 - **`SAFE` vs `FAULT` Ayrımı:**
-  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_fault_raise(..., DEOS_FAULT_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak `DEOS_STATE_FAULT` + `GLOBAL_BROADCAST` yönetir).
+  - Yazılım, sensör, aşırı akım, mekanik limit veya haberleşme arızalarında **asla `SAFE` değil**, ilgili global fault ID ile `deos_dtc_raise(..., DEOS_DTC_SEVERITY_CRITICAL)` yükseltin (`deos_core` otomatik olarak `DEOS_STATE_FAULT` + `GLOBAL_BROADCAST` yönetir).
   - `DEOS_STATE_SAFE` yalnızca operatör komutları ve **fiziksel E-STOP mantar butonu** içindir.
 - **Bu düğüm fiziksel E-STOP mantar butonu taşıyacaksa:**
   1. `apps/common/include/vehicle/safety_config.h` içindeki `DEOS_VEHICLE_ESTOP_OWNERS` listesine bu düğümü ekleyin (ve `apps/main_node/src/AppConfig.hpp` içindeki `kCriticalEcuProfiles[]`'da bulunduğundan emin olun).
-  2. Kart overlay'inde `estop` devicetree alias'ını tanımlayın; GPIO okuma hatasında (`< 0`) fail-safe olarak basılı (`true`) döndürün ve `DEOS_FAULT_ESTOP_HARDWARE_FAULT` yükseltin.
-  3. Basıldığında **`deos_state_trigger_estop()`**, bırakıldığında **`deos_state_release_estop()`** çağırın (`deos_fault_raise(ESTOP)` yerine doğrudan bu API'yi kullanın — bırakıldığında düğüm kilitli `SAFE`'te bekler, kendi kendine `STANDBY`'ye geçmez).
+  2. Kart overlay'inde `estop` devicetree alias'ını tanımlayın; GPIO okuma hatasında (`< 0`) fail-safe olarak basılı (`true`) döndürün ve `DEOS_DTC_ESTOP_HARDWARE_FAULT` yükseltin.
+  3. Basıldığında **`deos_state_trigger_estop()`**, bırakıldığında **`deos_state_release_estop()`** çağırın (`deos_dtc_raise(ESTOP)` yerine doğrudan bu API'yi kullanın — bırakıldığında düğüm kilitli `SAFE`'te bekler, kendi kendine `STANDBY`'ye geçmez).
 
 ### 3.1. `NODE_INFO` Zorunluluğu (Her Düğüm İçin Mecburi)
 
@@ -123,7 +123,7 @@ Sistemdeki **her düğüm** (birincil ECU'lar, hosted mantıksal düğümler ve 
 - **Payload doğrulaması:** Her gelen mesajda `msg->payload_len` uzunluğunu okumadan önce kontrol edin; geçersizse `DEOS_RESULT_INVALID_PARAMETER` dönün.
 - **Little-endian & packed struct:** Ham C enum/padding'li struct serileştirmeyin; `lib/deos_protocol/include/deos/deos_types.h` içindeki `__attribute__((packed))` yapıları ve `deos_get_u16_le` / `deos_put_u16_le` yardımcılarını kullanın.
 - **Statik bellek:** Gerçek zamanlı yollarda `malloc`/`new` kullanmayın.
-- **Thread güvenliği:** Ana döngü, CAN RX callback'leri ve sensör/kontrol thread'leri arasında paylaşılan tüm verileri `k_mutex` veya `atomic_t` ile koruyun; **mutex tutarken `deos_send*` veya `deos_fault_raise` çağırmayın** (lock-free deferred TX).
+- **Thread güvenliği:** Ana döngü, CAN RX callback'leri ve sensör/kontrol thread'leri arasında paylaşılan tüm verileri `k_mutex` veya `atomic_t` ile koruyun; **mutex tutarken `deos_send*` veya `deos_dtc_raise` çağırmayın** (lock-free deferred TX).
 - **Kalibrasyon (`DEOS_SERVICE_CALIBRATION`):** Rutinler `deos_cal_register_routine()` + `deos_cal_tick()` ile çalıştırılır, sonuçlar `deos_storage` (NVS + CRC32) ile saklanır.
 
 ---

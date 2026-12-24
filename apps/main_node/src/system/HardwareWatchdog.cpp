@@ -1,6 +1,6 @@
 #include "HardwareWatchdog.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <errno.h>
 #include <zephyr/logging/log.h>
 
@@ -43,7 +43,7 @@ int HardwareWatchdog::init() {
 void HardwareWatchdog::report_boot_reset_cause() const {
     if (reset_by_watchdog_) {
         LOG_ERR("!!! MCU RECOVERED FROM HARDWARE WATCHDOG RESET !!!");
-        deos_fault_raise(DEOS_FAULT_WATCHDOG_RESET, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_WATCHDOG_RESET, DEOS_DTC_SEVERITY_ERROR);
     }
 }
 

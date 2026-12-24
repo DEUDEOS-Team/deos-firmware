@@ -22,7 +22,7 @@ public:
     int init();
 
     /**
-     * @brief Raise DEOS_FAULT_WATCHDOG_RESET if the MCU recovered from a watchdog reset.
+     * @brief Raise DEOS_DTC_WATCHDOG_RESET if the MCU recovered from a watchdog reset.
      * Must be called after deos_init().
      */
     void report_boot_reset_cause() const;

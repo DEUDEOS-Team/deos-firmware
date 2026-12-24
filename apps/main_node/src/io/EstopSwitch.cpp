@@ -1,6 +1,6 @@
 #include "EstopSwitch.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <errno.h>
 #include <zephyr/logging/log.h>
 
@@ -94,7 +94,7 @@ bool EstopSwitch::is_triggered() const {
         /* Fail-safe: GPIO read error must never be treated as E-STOP released */
         if (atomic_cas(&read_fault_logged_, 0, 1)) {
             LOG_ERR("E-STOP GPIO read error (%d) -> fail-safe TRIGGERED", val);
-            deos_fault_raise(DEOS_FAULT_ESTOP_HARDWARE_FAULT, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_ESTOP_HARDWARE_FAULT, DEOS_DTC_SEVERITY_ERROR);
         }
         return true;
     }

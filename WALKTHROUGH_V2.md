@@ -104,3 +104,36 @@ Tüm depolar hazır biçimde `origin/refactor/protocol-v2` üzerinde beklemekted
 3. `deos-docs` → `main`
 4. `deos_ros_bridge` → `main` (alt modül pointer'ı `deos_protocol` main commit'ine hizalanarak)
 5. `deos_firmware` → `main` (alt modül pointer'ları güncel main commit'lerine hizalanarak)
+
+---
+
+## 6. DTC (Diagnostic Trouble Code) Yeniden Yapılandırma ve Hata Düzeltmeleri (Güncel)
+
+`refactor/protocol-v2` dalında `fault` modülü ve kayıt defteri uçtan uca **`DTC`** olarak yeniden adlandırıldı (`DEOS_STATE_FAULT = 0x06` araç çalışma durumu korundu) ve tespit edilen tüm çekirdek hatalar düzeltildi:
+
+### 6.1. Temel Değişiklikler
+- **Tek Birleşik Komut (`DEOS_SERVICE_DIAGNOSTIC = 0x01`):** Ayrı `FAULT_EVENT (0x04)` komutu kaldırıldı.
+  - `DEOS_CMD_DIAG_DTC (0x01)`:
+    - `REQUEST (0 B)` → **11 B standart v2.0 `RESPONSE`** (`[0x00, 10 B deos_dtc_record_payload]`), **50 ms** aralıklı tekil akış, `dtc_id = 0x0000` (`END_OF_LIST`) ile biter (meşgulken 1 B `[0x05]`).
+    - **`EVENT` (10 B ham):** Yeni DTC oluşumu, durum değişimi (`INACTIVE ↔ ACTIVE ↔ LATCHED`) veya severity yükselmesinde `DEOS_VEHICLE_DTC_EVENT_TARGETS` hedeflerine otomatik unicast push (`result_code` ve EOF yok). Öncelik: `CRITICAL → EMERGENCY`, `ERROR → STATUS`, `WARNING → LOW`, `INFO → BACKGROUND`.
+  - `DEOS_CMD_DIAG_CLEAR_DTCS (0x02)`: `0 B` (tümünü sil) veya `2 B u16 dtc_id LE` (tekil sil, yoksa idempotent `SUCCESS`).
+  - `DEOS_CMD_DIAG_NET_STATS (0x03)`: Değişmedi.
+- **Düzeltilen 5 Çekirdek Bug & Sertleştirmeler (`lib/deos_core/src/deos_dtc.c`):**
+  1. **Tablo doluluğunda `CRITICAL` yutulması:** Önce en eski/düşük severity `INACTIVE`, yoksa daha düşük severity aktif slot tahliye edilir; tablo tamamen dolu olsa bile `deos_state_on_critical_fault()` **her koşulda** çağrılır.
+  2. **Severity downgrade engeli:** `ACTIVE`/`LATCHED` kayıtta severity yalnızca yükselebilir.
+  3. **Tekil `CLEAR_DTCS` (2 B):** Payload uzunluğu doğrulanarak 0 B tümü / 2 B tekil silme aktif edildi.
+  4. **Thread-local re-entrancy koruması:** Global `atomic_t` yerine thread ID slot tablosu (`active_emit_threads[4]`) kullanılarak farklı thread'lerin eşzamanlı `DTC EVENT` bildirimlerinin birbirini yutması engellendi.
+  5. **Standart 11 B `RESPONSE` + 50 ms akış:** v2.0 `Byte 0 = deos_result_t` standardına tam uyum sağlandı.
+  6. **Ek İyileştirmeler:** 5 s konsol log spam koruması (`repeated +N, total=M`), `deos_start()` sonrası 300 ms gecikmeli boot-öncesi `event_pending` flush, eksik self-DTC ID'leri (`GW_FD_BUS_OFF`, `GW_CAN_BUS_OFF`, `ROUTER_EMERGENCY_TX_FAILED`) eklendi, `DEOS_DTC_SEVERITY_INFO` korundu, `deos_dtc_state_name()` eklendi.
+- **Araç & Test Güncellemesi:** `tools/lora_test_suite/fault_viewer.py` → `dtc_viewer.py` (`d` / `c` / `c 0xXXXX`), `tools/can_diagnostics_web/js/{deos_protocol.js,simulator.js}` ve `apps/diagnosis_active_node/src/main.c` 11 B `RESPONSE` + 10 B `EVENT` çözümlemeye geçirildi.
+
+### 6.2. Güncel `refactor/protocol-v2` Commit Hash'leri (DTC Sonrası)
+
+| Depo | Commit | Doğrulama |
+|---|---|---|
+| `deos_protocol` | `a01ed30` | `ctest` **2/2 PASS** (`deos_protocol_cpp`, `deos_protocol_python`) |
+| `deos_core` | `93efe6e` | Tüm 7 firmware hedefiyle derlenip bağlandı |
+| `deos_transport_can` | `587fc06` | `deos_dtc` API'ye taşındı, tüm hedeflerle derlendi |
+| `deos_ros_bridge` | `7acce14` | `ops/test-unit.sh` **4/4 + UDP PASS**, `py_compile` PASS |
+| `docs` (`deos-docs`) | `c36c232` | **15/15 ICD PDF + QUICK_REFERENCE PASS** |
+| `deos_firmware` | *(güncel push)* | 7/7 firmware hedefi (`main_node` Dev+Rel, `traction`, `bms_gateway`, `diagnosis_active_node`, `dummy_uart`, `steering` objs) + Python/JS **PASS** |

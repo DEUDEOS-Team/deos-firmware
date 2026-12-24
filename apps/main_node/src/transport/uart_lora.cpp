@@ -1,7 +1,7 @@
 #include "uart_lora.hpp"
 
 #include <deos/deos.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
 #include <string.h>
@@ -61,7 +61,7 @@ int UartLora::send(const deos_message_t *msg) {
     if (k_msgq_put(&m_tx_q, &item, K_NO_WAIT) != 0) {
         LOG_WRN("LoRa TX queue full, dropping message");
         deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
-        deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_LORA_TX_QUEUE_FULL, DEOS_DTC_SEVERITY_WARNING);
         return -ENOSPC;
     }
     return 0;
@@ -75,7 +75,7 @@ void UartLora::queue_ack(uint16_t crc) {
     if (k_msgq_put(&m_tx_q, &item, K_NO_WAIT) != 0) {
         LOG_WRN("LoRa TX queue full, dropping ACK for CRC 0x%04X", crc);
         deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
-        deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_LORA_TX_QUEUE_FULL, DEOS_DTC_SEVERITY_WARNING);
     }
 }
 
@@ -157,7 +157,7 @@ void UartLora::send_lora_frame(uint8_t flag, const uint8_t *payload, uint8_t len
             if (k_sem_take(&m_tx_space_sem, K_MSEC(50)) != 0) {
                 LOG_WRN("LoRa UART TX ring buffer stalled, dropping remainder");
                 deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
-                deos_fault_raise(DEOS_FAULT_LORA_TX_QUEUE_FULL, DEOS_FAULT_SEVERITY_WARNING);
+                deos_dtc_raise(DEOS_DTC_LORA_TX_QUEUE_FULL, DEOS_DTC_SEVERITY_WARNING);
                 break;
             }
         }
@@ -171,7 +171,7 @@ void UartLora::send_deos_lora(uint8_t flag, const deos_message_t *msg) {
         send_lora_frame(flag, buf, static_cast<uint8_t>(encoded_len));
     } else {
         LOG_ERR("Failed to encode universal frame: %d", encoded_len);
-        deos_fault_raise(DEOS_FAULT_INTERNAL_SOFTWARE_ERROR, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_INTERNAL_SOFTWARE_ERROR, DEOS_DTC_SEVERITY_ERROR);
     }
 }
 
@@ -239,13 +239,13 @@ void UartLora::rx_thread() {
         if (atomic_cas(&m_rx_overflow, 1, 0)) {
             LOG_WRN("LoRa RX ring buffer overflow");
             deos_net_stats_record_drop_queue_full(DEOS_TRANSPORT_UART_LORA);
-            deos_fault_raise(DEOS_FAULT_LORA_RX_BUFFER_OVERFLOW, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_LORA_RX_BUFFER_OVERFLOW, DEOS_DTC_SEVERITY_WARNING);
         }
 
         const atomic_val_t uart_err = atomic_set(&m_uart_err, 0);
         if (uart_err != 0) {
             LOG_WRN("LoRa UART error flags cleared: 0x%lx", static_cast<unsigned long>(uart_err));
-            deos_fault_raise(DEOS_FAULT_LORA_UART_HW_ERR, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_LORA_UART_HW_ERR, DEOS_DTC_SEVERITY_WARNING);
         }
 
         uint8_t c;
@@ -314,15 +314,15 @@ void UartLora::rx_thread() {
                         } else {
                             LOG_WRN("LoRa frame too short for DEOS header (len=%u)", rx_len);
                             deos_net_stats_record_crc_error(DEOS_TRANSPORT_UART_LORA);
-                            deos_fault_raise(DEOS_FAULT_LORA_FRAME_MALFORMED,
-                                             DEOS_FAULT_SEVERITY_WARNING);
+                            deos_dtc_raise(DEOS_DTC_LORA_FRAME_MALFORMED,
+                                             DEOS_DTC_SEVERITY_WARNING);
                         }
                     }
                 } else {
                     LOG_WRN("LoRa CRC mismatch (calc=0x%04X, rx=0x%04X, flag=0x%02X, len=%u)",
                             calc_crc, rx_crc, rx_flag, rx_len);
                     deos_net_stats_record_crc_error(DEOS_TRANSPORT_UART_LORA);
-                    deos_fault_raise(DEOS_FAULT_LORA_CRC_MISMATCH, DEOS_FAULT_SEVERITY_WARNING);
+                    deos_dtc_raise(DEOS_DTC_LORA_CRC_MISMATCH, DEOS_DTC_SEVERITY_WARNING);
                 }
 
                 rx_state = RxState::WAIT_MAGIC1;
@@ -342,13 +342,13 @@ int UartLora::init() {
 
     if (!device_is_ready(m_uart_dev)) {
         LOG_ERR("LoRa UART device not ready!");
-        deos_fault_raise(DEOS_FAULT_LORA_DEV_NOT_READY, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_LORA_DEV_NOT_READY, DEOS_DTC_SEVERITY_ERROR);
         return -ENODEV;
     }
 
     if (!gpio_is_ready_dt(&aux_pin)) {
         LOG_WRN("LoRa AUX pin not ready");
-        deos_fault_raise(DEOS_FAULT_LORA_AUX_NOT_READY, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_LORA_AUX_NOT_READY, DEOS_DTC_SEVERITY_WARNING);
     } else {
         gpio_pin_configure_dt(&aux_pin, GPIO_INPUT);
     }

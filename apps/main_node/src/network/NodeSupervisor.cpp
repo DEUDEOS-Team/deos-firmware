@@ -1,6 +1,6 @@
 #include "NodeSupervisor.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <zephyr/logging/log.h>
 
@@ -17,12 +17,12 @@ struct DeferredTickAction {
 
 uint16_t ecu_timeout_fault_id(deos_node_id_t node_id) {
     switch (node_id) {
-    case DEOS_NODE_TRACTION: return DEOS_FAULT_ECU_TIMEOUT_TRACTION;
-    case DEOS_NODE_STEERING: return DEOS_FAULT_ECU_TIMEOUT_STEERING;
-    case DEOS_NODE_BRAKE:    return DEOS_FAULT_ECU_TIMEOUT_BRAKE;
-    case DEOS_NODE_BMS_MAIN: return DEOS_FAULT_ECU_TIMEOUT_BMS_MAIN;
-    case DEOS_NODE_BMS_AUX:  return DEOS_FAULT_ECU_TIMEOUT_BMS_AUX;
-    default:                 return DEOS_FAULT_COMMUNICATION_TIMEOUT;
+    case DEOS_NODE_TRACTION: return DEOS_DTC_ECU_TIMEOUT_TRACTION;
+    case DEOS_NODE_STEERING: return DEOS_DTC_ECU_TIMEOUT_STEERING;
+    case DEOS_NODE_BRAKE:    return DEOS_DTC_ECU_TIMEOUT_BRAKE;
+    case DEOS_NODE_BMS_MAIN: return DEOS_DTC_ECU_TIMEOUT_BMS_MAIN;
+    case DEOS_NODE_BMS_AUX:  return DEOS_DTC_ECU_TIMEOUT_BMS_AUX;
+    default:                 return DEOS_DTC_COMMUNICATION_TIMEOUT;
     }
 }
 
@@ -163,7 +163,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     if (decision.escalate_fault) {
         LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Critical ECU %s (0x%02X) reported FAULT -> FAULT",
                 deos_node_name(node_id), node_id);
-        deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_REMOTE_ECU_FAULT_ESCALATION, DEOS_DTC_SEVERITY_ERROR);
         deos_state_set(DEOS_STATE_FAULT);
         return;
     }
@@ -171,7 +171,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     if (decision.escalate_safe) {
         LOG_ERR("!!! REMOTE E-STOP ESCALATION !!! E-STOP owner %s (0x%02X) reported SAFE -> SAFE",
                 deos_node_name(node_id), node_id);
-        deos_fault_raise(DEOS_FAULT_REMOTE_ESTOP_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_REMOTE_ESTOP_ESCALATION, DEOS_DTC_SEVERITY_ERROR);
         deos_state_set(DEOS_STATE_SAFE);
         return;
     }
@@ -188,7 +188,7 @@ void NodeSupervisor::execute_event_decision(deos_node_id_t node_id,
     } else if (decision.subscribe_rejected) {
         LOG_WRN("ECU %s (0x%02X) rejected HEARTBEAT SUBSCRIBE (result=0x%02X)",
                 deos_node_name(node_id), node_id, static_cast<unsigned int>(sub_result));
-        deos_fault_raise(DEOS_FAULT_ECU_SUBSCRIBE_REJECTED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_ECU_SUBSCRIBE_REJECTED, DEOS_DTC_SEVERITY_WARNING);
     } else if (decision.recovered) {
         LOG_INF("[RECOVERY OK] ECU %s (0x%02X) heartbeat resumed within grace window -> SUBSCRIBED",
                 deos_node_name(node_id), node_id);
@@ -246,7 +246,7 @@ void NodeSupervisor::on_get_state_response(const deos_message_t *msg) {
     if (!tracked) {
         if (reported_state == DEOS_STATE_FAULT && global_state != DEOS_STATE_FAULT) {
             LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported FAULT -> FAULT", msg->source);
-            deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_REMOTE_ECU_FAULT_ESCALATION, DEOS_DTC_SEVERITY_ERROR);
             deos_state_set(DEOS_STATE_FAULT);
         }
         return;
@@ -318,7 +318,7 @@ void NodeSupervisor::on_heartbeat(const deos_message_t *msg) {
     if (!tracked) {
         if (reported_state == DEOS_STATE_FAULT && global_state != DEOS_STATE_FAULT) {
             LOG_ERR("!!! FAIL-SAFE ESCALATION !!! Node 0x%02X reported FAULT -> FAULT", msg->source);
-            deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+            deos_dtc_raise(DEOS_DTC_REMOTE_ECU_FAULT_ESCALATION, DEOS_DTC_SEVERITY_ERROR);
             deos_state_set(DEOS_STATE_FAULT);
         }
         return;
@@ -364,18 +364,18 @@ void NodeSupervisor::tick() {
                 "in AUTONOMOUS/%s -> FAULT",
                 static_cast<long long>(autonomy_ev.applied_timeout_ms),
                 deos_state_name(autonomy_ev.state));
-        deos_fault_raise(DEOS_FAULT_AUTONOMY_TIMEOUT, DEOS_FAULT_SEVERITY_CRITICAL);
+        deos_dtc_raise(DEOS_DTC_AUTONOMY_TIMEOUT, DEOS_DTC_SEVERITY_CRITICAL);
         break;
 
     case AutonomyLinkMonitor::TickAction::RAISE_MANUAL_ERROR:
         LOG_ERR("[AUTONOMY] ROS_BRIDGE link absent >%lld ms in MANUAL mode (non-critical ERROR)",
                 static_cast<long long>(autonomy_ev.applied_timeout_ms));
-        deos_fault_raise(DEOS_FAULT_AUTONOMY_LINK_ABSENT, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_AUTONOMY_LINK_ABSENT, DEOS_DTC_SEVERITY_ERROR);
         break;
 
     case AutonomyLinkMonitor::TickAction::CLEAR_MANUAL_ERROR:
-        (void)deos_fault_set_inactive(DEOS_FAULT_AUTONOMY_LINK_ABSENT);
-        LOG_INF("[AUTONOMY] ROS_BRIDGE link restored -> DEOS_FAULT_AUTONOMY_LINK_ABSENT INACTIVE");
+        (void)deos_dtc_set_inactive(DEOS_DTC_AUTONOMY_LINK_ABSENT);
+        LOG_INF("[AUTONOMY] ROS_BRIDGE link restored -> DEOS_DTC_AUTONOMY_LINK_ABSENT INACTIVE");
         break;
 
     case AutonomyLinkMonitor::TickAction::NONE:
@@ -405,7 +405,7 @@ void NodeSupervisor::tick() {
              * MAIN_STM32 to FAULT (never SAFE) and emits PRIO_EMERGENCY GLOBAL_BROADCAST
              * SET_STATE(FAULT). Operator must CLEAR_FAULTS before returning to STANDBY.
              */
-            deos_fault_raise(ecu_timeout_fault_id(actions[i].node_id), DEOS_FAULT_SEVERITY_CRITICAL);
+            deos_dtc_raise(ecu_timeout_fault_id(actions[i].node_id), DEOS_DTC_SEVERITY_CRITICAL);
             break;
 
         case EcuSession::TickAction::NONE:

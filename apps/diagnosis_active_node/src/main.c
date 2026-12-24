@@ -232,7 +232,7 @@ static int send_get_faults_request(deos_node_id_t target)
     req_msg.source = DIAG_LOCAL_NODE_ID;
     req_msg.version = DEOS_PROTOCOL_VERSION;
     req_msg.sequence = (uint8_t)(atomic_inc(&local_tx_seq) & 0xFF);
-    req_msg.command = DEOS_CMD_DIAG_FAULTS;
+    req_msg.command = DEOS_CMD_DIAG_DTC;
     req_msg.payload_len = 0;
 
     return send_deos_message_can(&req_msg);
@@ -354,26 +354,55 @@ static void handle_local_rx_diagnostics(const deos_message_t *msg)
     }
 
     if (msg->service == DEOS_SERVICE_DIAGNOSTIC &&
-        (msg->command == DEOS_CMD_DIAG_FAULTS || msg->command == DEOS_CMD_DIAG_FAULT_EVENT) &&
-        msg->payload_len >= sizeof(struct deos_diagnostic_fault_payload))
+        msg->command == DEOS_CMD_DIAG_DTC)
     {
-        uint16_t fault_id = deos_get_u16_le(&msg->payload[0]);
-        if (fault_id == DEOS_FAULT_ID_END_OF_LIST)
+        const uint8_t *rec = NULL;
+        const char *tag = (msg->message_class == DEOS_CLASS_RESPONSE) ? "DTC RESP" : "DTC EVENT";
+
+        if (msg->message_class == DEOS_CLASS_RESPONSE)
         {
-            LOG_INF("FAULT LIST END | src=0x%02X (%s)",
-                    msg->source, deos_node_name(msg->source));
+            if (msg->payload_len < 1U)
+            {
+                return;
+            }
+            if (msg->payload[0] != DEOS_RESULT_SUCCESS)
+            {
+                LOG_WRN("DTC RESP ERR | src=0x%02X (%s) res=%u",
+                        msg->source, deos_node_name(msg->source), msg->payload[0]);
+                return;
+            }
+            if (msg->payload_len >= (1U + sizeof(struct deos_dtc_record_payload)))
+            {
+                rec = &msg->payload[1];
+            }
         }
-        else
+        else if (msg->message_class == DEOS_CLASS_EVENT &&
+                 msg->payload_len >= sizeof(struct deos_dtc_record_payload))
         {
-            uint8_t severity = msg->payload[2];
-            uint8_t state = msg->payload[3];
-            uint16_t count = deos_get_u16_le(&msg->payload[4]);
-            uint32_t last_ms = deos_get_u32_le(&msg->payload[6]);
-            LOG_WRN("FAULT | src=0x%02X (%s) id=0x%04X (%s) sev=%s state=%u cnt=%u t=%u ms",
-                    msg->source, deos_node_name(msg->source),
-                    fault_id, deos_fault_name(fault_id),
-                    deos_fault_severity_name((deos_fault_severity_t)severity),
-                    state, count, last_ms);
+            rec = &msg->payload[0];
+        }
+
+        if (rec)
+        {
+            uint16_t dtc_id = deos_get_u16_le(&rec[0]);
+            if (dtc_id == DEOS_DTC_ID_END_OF_LIST)
+            {
+                LOG_INF("DTC LIST END | src=0x%02X (%s)",
+                        msg->source, deos_node_name(msg->source));
+            }
+            else
+            {
+                uint8_t severity = rec[2];
+                uint8_t state = rec[3];
+                uint16_t count = deos_get_u16_le(&rec[4]);
+                uint32_t last_ms = deos_get_u32_le(&rec[6]);
+                LOG_WRN("%s | src=0x%02X (%s) id=0x%04X (%s) sev=%s state=%s cnt=%u t=%u ms",
+                        tag, msg->source, deos_node_name(msg->source),
+                        dtc_id, deos_dtc_name(dtc_id),
+                        deos_dtc_severity_name((deos_dtc_severity_t)severity),
+                        deos_dtc_state_name((deos_dtc_state_t)state),
+                        count, last_ms);
+            }
         }
     }
 }
@@ -523,7 +552,7 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
 
                         if (msg.message_class == DEOS_CLASS_REQUEST &&
                             msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                            msg.command == DEOS_CMD_DIAG_FAULTS &&
+                            msg.command == DEOS_CMD_DIAG_DTC &&
                             (msg.destination == DEOS_NODE_CAN_BROADCAST ||
                              msg.destination == DEOS_NODE_GLOBAL_BROADCAST ||
                              msg.destination == DIAG_LOCAL_NODE_ID))
@@ -536,7 +565,7 @@ static void host_rx_thread_fn(void *p1, void *p2, void *p3)
                         }
                         else if (msg.message_class == DEOS_CLASS_REQUEST &&
                                  msg.service == DEOS_SERVICE_DIAGNOSTIC &&
-                                 msg.command == DEOS_CMD_DIAG_FAULTS)
+                                 msg.command == DEOS_CMD_DIAG_DTC)
                         {
                             /* On-command single-node GET_FAULTS (normalize source to DIAG_TOOL & mirror) */
                             msg.source = DIAG_LOCAL_NODE_ID;

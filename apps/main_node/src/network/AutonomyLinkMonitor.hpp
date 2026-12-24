@@ -22,10 +22,10 @@
  *              and wait for RPi to launch ROS 2).
  *            * READY -> ACTIVE gate queries is_link_alive().
  *            * ACTIVE: enforces kAutonomyActiveTimeoutMs (500 ms) -> CRITICAL
- *              fault (DEOS_FAULT_AUTONOMY_TIMEOUT -> FAULT).
+ *              fault (DEOS_DTC_AUTONOMY_TIMEOUT -> FAULT).
  *        - MANUAL mode (outside INIT/SAFE/FAULT):
  *            * Missing RPi liveness (> kAutonomyReadyTimeoutMs) raises a
- *              non-critical ERROR fault (DEOS_FAULT_AUTONOMY_TIMEOUT) once per
+ *              non-critical ERROR fault (DEOS_DTC_AUTONOMY_TIMEOUT) once per
  *              loss event without interrupting manual driving, and marks it
  *              INACTIVE automatically when RPi returns.
  *        - NORMAL / SERVICE / TEST modes: passive liveness tracking only.
@@ -65,7 +65,7 @@ public:
 
     /**
      * @brief Evaluate autonomy supervision against current vehicle mode and state.
-     * Pure state evaluation — caller raises/clears DEOS_FAULT_AUTONOMY_TIMEOUT
+     * Pure state evaluation — caller raises/clears DEOS_DTC_AUTONOMY_TIMEOUT
      * outside any monitor lock based on TickEvent::action.
      */
     TickEvent tick(deos_state_t global_state, int64_t now_ms);

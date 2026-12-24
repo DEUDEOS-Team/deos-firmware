@@ -73,7 +73,7 @@ Daly'den gelen tescilli 8-byte payload'lar, `ICD_BMS.tex` dökümanına tam uyum
 | `0x90` | Pack Status | `DEOS_CMD_BMS_STATUS` | Voltaj, akım ve SOC 0.1 çarpanından DEOS standart çözünürlüğüne kaydırılır. |
 | `0x95` | Cell Volts | `DEOS_CMD_BMS_CELL_VOLTAGE` | Her 3 hücrede bir gelen frame parse edilir, DEOS'a 1'den başlayan endekslerle tek tek 16 frame olarak basılır. |
 | `0x4D/4F` | Balancing | `DEOS_CMD_BMS_BALANCING` | Bitmask yapısı çözümlenir, 16 bitlik maske taranıp hangi hücrenin aktif/pasif olduğu listelenir, liste 0x00 ile bitirilir. |
-| `0x98` | Alarms | `DEOS_FAULT_RAISE` | Byte0 ve Byte1'deki bitler taranır, DEOS Fault API'sine yönlendirilir. |
+| `0x98` | Alarms | `DEOS_DTC_RAISE` | Byte0 ve Byte1'deki bitler taranır, DEOS Fault API'sine yönlendirilir. |
 
 ---
 
@@ -83,20 +83,20 @@ BMS Gateway, hem donanımsal iletişim hatlarına hem de batarya paketlerinin g�
 
 ### Gateway Hataları (Node: `0x30`, Global ICD `0x0500+`)
 Eğer Gateway, BMS'lerin birinden fiziksel olarak veri alamazsa (`BMS_TIMEOUT_MS` aşılırsa), doğrudan iletişim koptuğunu ilan eder:
-- `DEOS_FAULT_GW_MAIN_COMM_LOST (0x0500)`: Ana batarya ile iletişim kesildi!
-- `DEOS_FAULT_GW_AUX_COMM_LOST (0x0501)`: Yedek batarya ile iletişim kesildi!
+- `DEOS_DTC_GW_MAIN_COMM_LOST (0x0500)`: Ana batarya ile iletişim kesildi!
+- `DEOS_DTC_GW_AUX_COMM_LOST (0x0501)`: Yedek batarya ile iletişim kesildi!
 
 ### Batarya Sensör Hataları (Node: `0x20` / `0x21`, Global ICD `0x0400+`)
 Gateway, Daly `0x98` Alarm frame'ini çözdüğünde (Parse) fiziksel bir tehlike sezerse (Örn: Hücre voltajı çok yükselmişse), hatayı *Gateway olarak değil*, tehlikede olan *Batarya olarak* bildirir:
-- `DEOS_FAULT_BMS_PACK_OVERVOLTAGE (0x0400)`
-- `DEOS_FAULT_BMS_PACK_UNDERVOLTAGE (0x0401)`
-- `DEOS_FAULT_BMS_CHARGE_OVERCURRENT (0x0402)`
-- `DEOS_FAULT_BMS_DISCHARGE_OVERCURRENT (0x0403)`
-- `DEOS_FAULT_BMS_OVERTEMPERATURE (0x0404)`
-- `DEOS_FAULT_BMS_UNDERTEMPERATURE (0x0405)`
-- `DEOS_FAULT_BMS_INTERNAL_ERROR (0x0407)`
+- `DEOS_DTC_BMS_PACK_OVERVOLTAGE (0x0400)`
+- `DEOS_DTC_BMS_PACK_UNDERVOLTAGE (0x0401)`
+- `DEOS_DTC_BMS_CHARGE_OVERCURRENT (0x0402)`
+- `DEOS_DTC_BMS_DISCHARGE_OVERCURRENT (0x0403)`
+- `DEOS_DTC_BMS_OVERTEMPERATURE (0x0404)`
+- `DEOS_DTC_BMS_UNDERTEMPERATURE (0x0405)`
+- `DEOS_DTC_BMS_INTERNAL_ERROR (0x0407)`
 
-Gateway iletişim veya tehlike durumu düzeldiğinde, otonom olarak `deos_fault_set_inactive()` komutunu göndererek hatayı temizler.
+Gateway iletişim veya tehlike durumu düzeldiğinde, otonom olarak `deos_dtc_set_inactive()` komutunu göndererek hatayı temizler.
 
 ---
 
@@ -222,7 +222,7 @@ DEOS Core hiçbir node'u kendiliğinden `STANDBY`'a geçirmez. Her node kendi ö
 
 - **Gateway (`0x30`):** Açılış tamamlanınca `INIT -> STANDBY`.
 - **BMS node'ları (`0x20` / `0x21`):** İlgili Daly kartından **ilk veri geldiğinde** (`markRx()`) `INIT -> STANDBY` geçer ve heartbeat gönderir. Daly hiç cevap vermezse node `INIT`'te kalır ve aracın arm edilmesine izin vermez.
-- **Bağlantı kaybı:** Daha önce veri gelmiş bir Daly'den `BMS_TIMEOUT_MS` (3 s) boyunca veri gelmezse ilgili BMS node'u **CRITICAL** `DEOS_FAULT_COMMUNICATION_TIMEOUT` yükseltir ve `FAULT` durumuna geçer. `main_node` bunu görünce tüm aracı `FAULT`'a alır.
+- **Bağlantı kaybı:** Daha önce veri gelmiş bir Daly'den `BMS_TIMEOUT_MS` (3 s) boyunca veri gelmezse ilgili BMS node'u **CRITICAL** `DEOS_DTC_COMMUNICATION_TIMEOUT` yükseltir ve `FAULT` durumuna geçer. `main_node` bunu görünce tüm aracı `FAULT`'a alır.
 - **Toparlanma:** Bağlantı geri geldiğinde fault `INACTIVE` olur, ancak node `FAULT`'ta kalır. `STANDBY`'a dönmek için operatörün `SET_STATE(STANDBY)` göndermesi gerekir (latched davranış).
 
 Heartbeat'i uygulama göndermez. `main_node` `SUBSCRIBE(HEARTBEAT)` açar ve DEOS Core node'un güncel durumunu periyodik olarak kendisi yayınlar.
@@ -268,7 +268,7 @@ Daly'den gelen tescilli 8-byte payload'lar, `ICD_BMS.tex` dökümanına tam uyum
 | `0x90` | Pack Status | `DEOS_CMD_BMS_STATUS` | Voltaj (0.1 V → 0.01 V) ve SOC (0.1 % → 0.01 %) `×10` ile ölçeklenir. Akım `30000` ofseti çıkarılarak işaretli 0.1 A'ya çevrilir. |
 | `0x95` | Cell Volts | `DEOS_CMD_BMS_CELL_VOLTAGE` | Her frame'deki 3 hücre önbelleğe yazılır. Paketin hücre sayısını aşan hücreler (örn. 7S'de 8. ve 9.) yok sayılır. Min/max hücre voltajı her güncellemede tüm hücrelerden yeniden hesaplanır. DEOS'a 1'den başlayan endekslerle tek tek, 100 ms arayla basılır; liste `(0x00, 0x0000)` ile biter. |
 | `0x4D/4F` | Balancing | `DEOS_CMD_BMS_BALANCING` | Bitmask yapısı çözümlenir, her hücrenin aktif/pasif durumu tek tek, 100 ms arayla listelenir; liste `(0x00, 0x00)` ile biter. |
-| `0x98` | Alarms | `DEOS_FAULT_RAISE` | Byte0 ve Byte1'deki bitler taranır, DEOS Fault API'sine yönlendirilir. |
+| `0x98` | Alarms | `DEOS_DTC_RAISE` | Byte0 ve Byte1'deki bitler taranır, DEOS Fault API'sine yönlendirilir. |
 
 Hücre sayıları `config.h` içinde tanımlıdır ve `STATUS` mesajındaki `cell_count` alanında bildirilir:
 - **BMS_MAIN:** 20 hücre (20S5P)
@@ -284,24 +284,24 @@ BMS Gateway, hem donanımsal iletişim hatlarına hem de batarya paketlerinin g�
 
 ### Gateway Hataları (Node: `0x30`, Global ICD `0x0500+`)
 Gateway, BMS'lerin birinden fiziksel olarak veri alamazsa (`BMS_TIMEOUT_MS` aşılırsa) iletişimin koptuğunu ilan eder (ERROR seviyesi):
-- `DEOS_FAULT_GW_MAIN_COMM_LOST (0x0500)`: Ana batarya ile iletişim kesildi!
-- `DEOS_FAULT_GW_AUX_COMM_LOST (0x0501)`: Yedek batarya ile iletişim kesildi!
+- `DEOS_DTC_GW_MAIN_COMM_LOST (0x0500)`: Ana batarya ile iletişim kesildi!
+- `DEOS_DTC_GW_AUX_COMM_LOST (0x0501)`: Yedek batarya ile iletişim kesildi!
 
 ### Batarya İletişim Kaybı (Node: `0x20` / `0x21`, Global ICD `0x0004`)
 Daha önce veri gelmiş bir bataryanın verisi kesilirse, o bataryanın verisine artık güvenilemez. Hata *Gateway olarak değil*, verisi kesilen *Batarya olarak* bildirilir:
-- `DEOS_FAULT_COMMUNICATION_TIMEOUT (0x0004)` — **CRITICAL** → ilgili BMS node'u `FAULT`'a geçer, `main_node` aracı durdurur.
+- `DEOS_DTC_COMMUNICATION_TIMEOUT (0x0004)` — **CRITICAL** → ilgili BMS node'u `FAULT`'a geçer, `main_node` aracı durdurur.
 
 ### Batarya Sensör Hataları (Node: `0x20` / `0x21`, Global ICD `0x0400+`)
 Gateway, Daly `0x98` Alarm frame'ini çözdüğünde fiziksel bir tehlike sezerse (örn: hücre voltajı çok yükselmişse), hatayı *Gateway olarak değil*, tehlikede olan *Batarya olarak* bildirir:
-- `DEOS_FAULT_BMS_PACK_OVERVOLTAGE (0x0400)` — CRITICAL
-- `DEOS_FAULT_BMS_PACK_UNDERVOLTAGE (0x0401)` — CRITICAL
-- `DEOS_FAULT_BMS_CHARGE_OVERCURRENT (0x0402)` — CRITICAL
-- `DEOS_FAULT_BMS_DISCHARGE_OVERCURRENT (0x0403)` — CRITICAL
-- `DEOS_FAULT_BMS_OVERTEMPERATURE (0x0404)` — CRITICAL
-- `DEOS_FAULT_BMS_UNDERTEMPERATURE (0x0405)` — CRITICAL
-- `DEOS_FAULT_BMS_INTERNAL_ERROR (0x0407)` — ERROR
+- `DEOS_DTC_BMS_PACK_OVERVOLTAGE (0x0400)` — CRITICAL
+- `DEOS_DTC_BMS_PACK_UNDERVOLTAGE (0x0401)` — CRITICAL
+- `DEOS_DTC_BMS_CHARGE_OVERCURRENT (0x0402)` — CRITICAL
+- `DEOS_DTC_BMS_DISCHARGE_OVERCURRENT (0x0403)` — CRITICAL
+- `DEOS_DTC_BMS_OVERTEMPERATURE (0x0404)` — CRITICAL
+- `DEOS_DTC_BMS_UNDERTEMPERATURE (0x0405)` — CRITICAL
+- `DEOS_DTC_BMS_INTERNAL_ERROR (0x0407)` — ERROR
 
-İletişim veya tehlike durumu düzeldiğinde Gateway otonom olarak `deos_fault_set_inactive_for_node()` ile hatayı pasife çeker. Ancak CRITICAL bir fault sonrası node `FAULT`'ta kalır; operatör `SET_STATE(STANDBY)` gönderene kadar araç yeniden arm edilemez.
+İletişim veya tehlike durumu düzeldiğinde Gateway otonom olarak `deos_dtc_set_inactive_for_node()` ile hatayı pasife çeker. Ancak CRITICAL bir fault sonrası node `FAULT`'ta kalır; operatör `SET_STATE(STANDBY)` gönderene kadar araç yeniden arm edilemez.
 
 ---
 

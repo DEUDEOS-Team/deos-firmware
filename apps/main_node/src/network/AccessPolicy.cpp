@@ -1,7 +1,7 @@
 #include "AccessPolicy.hpp"
 #include "../AppConfig.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_frame.h>
 #include <errno.h>
 #include <zephyr/kernel.h>
@@ -167,7 +167,7 @@ bool AccessPolicy::is_message_authorized(const deos_message_t &msg) {
 
     case DEOS_SERVICE_DIAGNOSTIC:
         if (msg.message_class == DEOS_CLASS_COMMAND &&
-            msg.command == DEOS_CMD_DIAG_CLEAR_FAULTS) {
+            msg.command == DEOS_CMD_DIAG_CLEAR_DTCS) {
             /* Autonomy PC and ECUs must never clear latched vehicle faults */
             return (role == Role::OPERATOR);
         }
@@ -211,7 +211,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
         LOG_WRN("[ACL] Source spoofing blocked: %s (0x%02X) is not permitted on %s",
                 deos_node_name(msg->source), msg->source,
                 deos_transport_name(incoming_transport));
-        deos_fault_raise(DEOS_FAULT_ROUTER_SOURCE_SPOOFING, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_ROUTER_SOURCE_SPOOFING, DEOS_DTC_SEVERITY_WARNING);
         return -EPERM;
     }
 
@@ -229,7 +229,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                 deos_node_name(msg->destination), msg->destination,
                 deos_service_name(msg->service),
                 deos_command_name(msg->service, msg->command), msg->command);
-        deos_fault_raise(DEOS_FAULT_ROUTER_ACCESS_DENIED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_ROUTER_ACCESS_DENIED, DEOS_DTC_SEVERITY_WARNING);
         return -EACCES;
     }
 
@@ -246,7 +246,7 @@ int AccessPolicy::check_ingress(const deos_message_t *msg,
                     deos_node_name(msg->destination), msg->destination,
                     deos_service_name(msg->service),
                     deos_command_name(msg->service, msg->command), msg->command);
-            deos_fault_raise(DEOS_FAULT_AUTONOMY_CMD_IN_MANUAL, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_AUTONOMY_CMD_IN_MANUAL, DEOS_DTC_SEVERITY_WARNING);
         }
     }
 

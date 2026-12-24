@@ -17,7 +17,7 @@
 #include <deos/deos_can.h>
 #include <deos/deos_cal.h>
 #include <deos/deos_codec.h>
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <deos/deos_storage.h>
 #include <vehicle/safety_config.h>
@@ -412,7 +412,7 @@ static int cal_throttle_zero_start(const struct deos_calibration_start_payload *
     ARG_UNUSED(ctx);
 
     if (g_simulated_speed != 0) {
-        *out_fault_id = DEOS_FAULT_CAL_PRECONDITION_FAILED;
+        *out_fault_id = DEOS_DTC_CAL_PRECONDITION_FAILED;
         return DEOS_CAL_STEP_FAILED;
     }
 
@@ -467,8 +467,8 @@ static int cal_throttle_zero_save(void *ctx)
         return rc;
     }
     g_cal_active = g_cal_pending;
-    deos_fault_clear(DEOS_FAULT_CAL_UNCALIBRATED);
-    deos_fault_clear(DEOS_FAULT_CAL_DATA_CORRUPT);
+    deos_dtc_clear(DEOS_DTC_CAL_UNCALIBRATED);
+    deos_dtc_clear(DEOS_DTC_CAL_DATA_CORRUPT);
     return 0;
 }
 
@@ -481,7 +481,7 @@ static int cal_throttle_zero_clear(void *ctx)
     }
     g_cal_active.throttle_zero_mv = 0;
     g_cal_pending.throttle_zero_mv = 0;
-    deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+    deos_dtc_raise(DEOS_DTC_CAL_UNCALIBRATED, DEOS_DTC_SEVERITY_WARNING);
     return 0;
 }
 
@@ -511,9 +511,9 @@ static void traction_calibration_init(void)
         deos_cal_set_valid_mask(TRACTION_CAL_VALID_BIT);
         LOG_INF("Loaded TRACTION_THROTTLE_ZERO from NVS: %u mV", g_cal_active.throttle_zero_mv);
     } else if (load_rc == -EBADMSG) {
-        deos_fault_raise(DEOS_FAULT_CAL_DATA_CORRUPT, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_CAL_DATA_CORRUPT, DEOS_DTC_SEVERITY_ERROR);
     } else {
-        deos_fault_raise(DEOS_FAULT_CAL_UNCALIBRATED, DEOS_FAULT_SEVERITY_WARNING);
+        deos_dtc_raise(DEOS_DTC_CAL_UNCALIBRATED, DEOS_DTC_SEVERITY_WARNING);
     }
 }
 

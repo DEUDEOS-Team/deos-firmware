@@ -29,9 +29,9 @@ public:
     virtual bool has_magnetometer() const { return true; }
 
     /**
-     * @brief Most recent root-cause DEOS_FAULT_IMU_* identifier (or END_OF_LIST if healthy).
+     * @brief Most recent root-cause DEOS_DTC_IMU_* identifier (or END_OF_LIST if healthy).
      */
-    virtual uint16_t last_fault_id() const { return DEOS_FAULT_IMU_READ_FAILED; }
+    virtual uint16_t last_dtc_id() const { return DEOS_DTC_IMU_READ_FAILED; }
 
     /**
      * @brief Read one uncompensated physical sample scaled into DEOS v2.0 ICD units.

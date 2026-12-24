@@ -1,7 +1,7 @@
 #include "EstopCoordinator.hpp"
 #include "../network/NodeSupervisor.hpp"
 
-#include <deos/deos_fault.h>
+#include <deos/deos_dtc.h>
 #include <deos/deos_frame.h>
 #include <deos/deos_state.h>
 #include <zephyr/kernel.h>
@@ -23,7 +23,7 @@ void EstopCoordinator::configure_policy(const NodeSupervisor &supervisor) {
 
     if constexpr (AppConfig::kMainHasLocalEstop) {
         if (local_switch_.is_polling_fallback()) {
-            deos_fault_raise(DEOS_FAULT_ESTOP_HARDWARE_FAULT, DEOS_FAULT_SEVERITY_WARNING);
+            deos_dtc_raise(DEOS_DTC_ESTOP_HARDWARE_FAULT, DEOS_DTC_SEVERITY_WARNING);
         }
     }
 
@@ -148,7 +148,7 @@ void EstopCoordinator::reassert_remote_safe_on_can(deos_state_t old_state,
                               DEOS_CMD_SYSTEM_STATE, &state_byte, sizeof(state_byte));
     if (ret != 0) {
         LOG_ERR("Failed to re-assert remote E-STOP SAFE on CAN_BROADCAST: %d", ret);
-        deos_fault_raise(DEOS_FAULT_ROUTER_EMERGENCY_TX_FAILED, DEOS_FAULT_SEVERITY_ERROR);
+        deos_dtc_raise(DEOS_DTC_ROUTER_EMERGENCY_TX_FAILED, DEOS_DTC_SEVERITY_ERROR);
     } else {
         LOG_INF("Re-asserted remote E-STOP SAFE (from %s) on CAN_BROADCAST as MAIN_STM32",
                 deos_node_name(requester));

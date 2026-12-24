@@ -25,7 +25,7 @@ target_sources(app PRIVATE
     ../../lib/deos_core/src/deos_dispatch.c
     ../../lib/deos_core/src/deos_network.c
     ../../lib/deos_core/src/deos_router.c
-    ../../lib/deos_core/src/deos_fault.c
+    ../../lib/deos_core/src/deos_dtc.c
     ../../lib/deos_core/src/deos_subscription.c
     ../../lib/deos_core/src/deos_cal.c
     ../../lib/deos_core/src/deos_storage.c
