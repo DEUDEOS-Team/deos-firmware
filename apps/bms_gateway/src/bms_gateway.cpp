@@ -7,6 +7,7 @@
 #include <deos/deos_dtc.h>
 #include <deos/deos_state.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <zephyr/logging/log.h>
 
@@ -288,17 +289,38 @@ deos_result_t BmsGateway::fillTemperaturesPayload(BmsDevice *device, uint8_t *ou
                                     ? snap.pack_info.temperature_sensor_count
                                     : BMS_MAX_TEMP_SENSORS;
 
-    /* v2.0 Batched Temperatures: [start_index: u8 (1-based), count: u8, i16 LE temps_dC[]] */
-    uint8_t count = 0U;
-    for (uint8_t i = 0U; i < max_sensors && count < DEOS_BMS_MAX_BATCH_ITEMS; i++) {
-        if (!snap.temp_valid[i]) {
-            continue;
+    /* v2.0 Batched Temperatures: [start_index: u8 (1-based), count: u8, i16 LE temps_dC[]]
+     * Preserve absolute sensor slots between first_valid and last_valid (INT16_MIN = gap). */
+    int first_valid = -1;
+    int last_valid = -1;
+    for (uint8_t i = 0U; i < max_sensors; i++) {
+        if (snap.temp_valid[i]) {
+            if (first_valid < 0) {
+                first_valid = static_cast<int>(i);
+            }
+            last_valid = static_cast<int>(i);
         }
-        deos_put_i16_le(&out_buf[2U + (count * 2U)], snap.temperatures_dC[i]);
-        count++;
     }
-    out_buf[0] = (count > 0U) ? 1U : 0U;
+
+    if (first_valid < 0) {
+        out_buf[0] = 0U;
+        out_buf[1] = 0U;
+        *out_len = 2U;
+        return DEOS_RESULT_SUCCESS;
+    }
+
+    uint8_t count = static_cast<uint8_t>(last_valid - first_valid + 1);
+    if (count > DEOS_BMS_MAX_BATCH_ITEMS) {
+        count = DEOS_BMS_MAX_BATCH_ITEMS;
+    }
+
+    out_buf[0] = static_cast<uint8_t>(first_valid + 1);
     out_buf[1] = count;
+    for (uint8_t k = 0U; k < count; k++) {
+        const uint8_t slot = static_cast<uint8_t>(first_valid + k);
+        const int16_t val = snap.temp_valid[slot] ? snap.temperatures_dC[slot] : INT16_MIN;
+        deos_put_i16_le(&out_buf[2U + (k * 2U)], val);
+    }
     *out_len = static_cast<uint8_t>(2U + (count * 2U));
     return DEOS_RESULT_SUCCESS;
 }

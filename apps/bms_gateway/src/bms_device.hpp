@@ -53,9 +53,14 @@ public:
     void updateAlarms(const DalyAlarmInfo &info);
 
 private:
+    static constexpr uint8_t kInvalidBitPack       = (1U << 0);
+    static constexpr uint8_t kInvalidBitMinMaxTemp = (1U << 1);
+    static constexpr uint8_t kInvalidBitCells      = (1U << 2);
+    static constexpr uint8_t kInvalidBitCellTemps  = (1U << 3);
+
     bool markRxLocked(int64_t now_ms);
     void promoteToStandbyIfInit();
-    void updateInvalidMeasDtc(bool invalid);
+    void updateInvalidMeasDtc(uint8_t source_bit, bool invalid);
 
     const deos_node_id_t deos_node_id_;
     const uint8_t daly_board_number_;
@@ -65,7 +70,7 @@ private:
     int64_t last_rx_ms_ = 0;
     bool comm_fault_raised_ = false;
     bool imbalance_active_ = false;
-    bool invalid_meas_active_ = false;
+    uint8_t invalid_meas_mask_ = 0U;
     uint8_t active_alarms_mask_ = 0U;
     DeosBmsStatus status_{};
 };

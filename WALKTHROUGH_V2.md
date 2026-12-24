@@ -148,8 +148,9 @@ Tüm depolar hazır biçimde `origin/refactor/protocol-v2` üzerinde beklemekted
   - Kendi kendine iyileşen DTC'lerde (`CAL_UNCALIBRATED`, `INVALID_CONFIGURATION`, `CPR_MISMATCH`, `LOCAL_STORAGE_ERROR`, `CAL_DATA_CORRUPT`) `deos_dtc_clear()` yerine `deos_dtc_set_inactive()` kullanıldı (Yer Kontrol'e canlı `INACTIVE` `EVENT` gider).
   - Eksik DTC'ler eklendi: `STATE_TRANSITION_REJECTED` (`WARNING` / `INFO`), `LOCAL_STORAGE_ERROR`, `CAN_DEV_NOT_READY`.
 - **`apps/bms_gateway` (Tam `zephyr.elf` PASS):**
-  - IWDG başlatma `STANDBY` geçişinin **önüne** alındı (`wdt_rc != 0` ise `INIT`'te kalır); ölü `pending_*_requester_` alanları ve eski `0x30` yorumu temizlendi.
-  - Eksik 6 DTC bağlandı: kademeli `DEOS_DTC_BMS_CELL_IMBALANCE` (`50 mV INFO` / `150 mV WARNING` / `300 mV ERROR` + `<40 mV` hysteresis clear), `DEOS_DTC_BMS_INVALID_MEASUREMENT`, `DEOS_DTC_GW_INVALID_FRAME`, `DEOS_DTC_GW_PROTOCOL_ERROR`, `DEOS_DTC_CAN_DEV_NOT_READY`, `DEOS_DTC_STATE_TRANSITION_REJECTED` (`INFO`).
+  - IWDG başlatma `STANDBY` geçişinin **önüne** alındı (`wdt_rc != 0` ise `INIT`'te kalır ve `BMS_GATEWAY` `on_validate` guard'ı dışarıdan `STANDBY/READY/ACTIVE` geçişini engeller); ölü `pending_*_requester_` alanları ve `main.cpp`/`prj.conf` içindeki eski `0x30` yorumları temizlendi.
+  - Eksik 6 DTC bağlandı: kademeli `DEOS_DTC_BMS_CELL_IMBALANCE` (`50 mV INFO` / `150 mV WARNING` / `300 mV ERROR` + `<40 mV` hysteresis clear), 4-bit kaynak maskeli (`invalid_meas_mask_`) `DEOS_DTC_BMS_INVALID_MEASUREMENT`, `DEOS_DTC_GW_INVALID_FRAME`, `DEOS_DTC_GW_PROTOCOL_ERROR`, `DEOS_DTC_CAN_DEV_NOT_READY`, `DEOS_DTC_STATE_TRANSITION_REJECTED` (`INFO`).
+  - `fillTemperaturesPayload()` mutlak sensör indekslerini korur (`first_valid + 1` tabanlı, eksik sensör aralığında `INT16_MIN`); `updateAlarms()` içinde `promoteToStandbyIfInit()` alarm DTC döngüsünün sonrasına taşındı ve kritik alarm aktifken `INIT -> STANDBY` geçiş denemesi engellendi.
 - **`deos_ros_bridge` (`b9c9263`, 4/4 + UDP PASS):**
   - `deos_ros_bridge.cpp:644` `yaw_rate` → `chassis_yaw_rate` derleme hatası düzeltildi.
   - `HEARTBEAT` handler'ına `header.source == DEOS_NODE_MAIN_STM32` doğrulaması eklendi.

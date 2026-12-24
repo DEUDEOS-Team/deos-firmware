@@ -135,6 +135,9 @@ bool BmsDevice::markRxLocked(int64_t now_ms) {
 }
 
 void BmsDevice::promoteToStandbyIfInit() {
+    if (hasActiveCriticalAlarm()) {
+        return;
+    }
     if (deos_state_get_for_node(deos_node_id_) == DEOS_STATE_INIT) {
         if (deos_state_set_for_node(deos_node_id_, DEOS_STATE_STANDBY) == 0) {
             deos_send_heartbeat_from_node(deos_node_id_, DEOS_STATE_STANDBY);
@@ -143,24 +146,24 @@ void BmsDevice::promoteToStandbyIfInit() {
     }
 }
 
-void BmsDevice::updateInvalidMeasDtc(bool invalid) {
-    bool emit_raise = false;
-    bool emit_clear = false;
+void BmsDevice::updateInvalidMeasDtc(uint8_t source_bit, bool invalid) {
+    bool prev_any = false;
+    bool now_any = false;
 
     k_mutex_lock(&lock_, K_FOREVER);
-    if (invalid && !invalid_meas_active_) {
-        invalid_meas_active_ = true;
-        emit_raise = true;
-    } else if (!invalid && invalid_meas_active_) {
-        invalid_meas_active_ = false;
-        emit_clear = true;
+    prev_any = (invalid_meas_mask_ != 0U);
+    if (invalid) {
+        invalid_meas_mask_ |= source_bit;
+    } else {
+        invalid_meas_mask_ &= static_cast<uint8_t>(~source_bit);
     }
+    now_any = (invalid_meas_mask_ != 0U);
     k_mutex_unlock(&lock_);
 
-    if (emit_raise) {
+    if (invalid && (!prev_any || !deos_dtc_is_active_for_node(deos_node_id_, DEOS_DTC_BMS_INVALID_MEASUREMENT))) {
         deos_dtc_raise_for_node(deos_node_id_, DEOS_DTC_BMS_INVALID_MEASUREMENT,
                                 DEOS_DTC_SEVERITY_WARNING);
-    } else if (emit_clear) {
+    } else if (prev_any && !now_any) {
         deos_dtc_set_inactive_for_node(deos_node_id_, DEOS_DTC_BMS_INVALID_MEASUREMENT);
     }
 }
@@ -236,7 +239,7 @@ void BmsDevice::updatePackStatus(const DalyPackInfo &info) {
     (void)markRxLocked(now_ms);
     k_mutex_unlock(&lock_);
 
-    updateInvalidMeasDtc(invalid);
+    updateInvalidMeasDtc(kInvalidBitPack, invalid);
     promoteToStandbyIfInit();
 }
 
@@ -258,7 +261,7 @@ void BmsDevice::updateMinMaxTemp(const DalyMinMaxTemp &info) {
     (void)markRxLocked(now_ms);
     k_mutex_unlock(&lock_);
 
-    updateInvalidMeasDtc(invalid);
+    updateInvalidMeasDtc(kInvalidBitMinMaxTemp, invalid);
     promoteToStandbyIfInit();
 }
 
@@ -325,7 +328,7 @@ void BmsDevice::updateCellStatus(const DalyCellInfo &info) {
     (void)markRxLocked(now_ms);
     k_mutex_unlock(&lock_);
 
-    updateInvalidMeasDtc(invalid_cell);
+    updateInvalidMeasDtc(kInvalidBitCells, invalid_cell);
     if (raise_imbalance) {
         deos_dtc_raise_for_node(deos_node_id_, DEOS_DTC_BMS_CELL_IMBALANCE, imbalance_sev);
     } else if (clear_imbalance) {
@@ -376,7 +379,7 @@ void BmsDevice::updateCellTemps(const DalyCellTemps &info) {
     (void)markRxLocked(now_ms);
     k_mutex_unlock(&lock_);
 
-    updateInvalidMeasDtc(invalid_temp);
+    updateInvalidMeasDtc(kInvalidBitCellTemps, invalid_temp);
     promoteToStandbyIfInit();
 }
 
@@ -412,23 +415,23 @@ void BmsDevice::updateAlarms(const DalyAlarmInfo &info) {
     (void)markRxLocked(now_ms);
     k_mutex_unlock(&lock_);
 
-    promoteToStandbyIfInit();
-
     /* Edge-triggered DTC transitions + re-assertion if CLEAR_DTCS wiped a still-active alarm */
     const uint8_t changed = static_cast<uint8_t>(prev_mask ^ new_mask);
-    if (changed == 0U && new_mask == 0U) {
-        return;
+    if (changed != 0U || new_mask != 0U) {
+        for (const auto &entry : kAlarmMappings) {
+            const uint8_t bit_mask = static_cast<uint8_t>(1U << entry.bit);
+            if ((new_mask & bit_mask) != 0U) {
+                if ((changed & bit_mask) != 0U ||
+                    !deos_dtc_is_active_for_node(deos_node_id_, entry.dtc_id)) {
+                    deos_dtc_raise_for_node(deos_node_id_, entry.dtc_id, entry.severity);
+                }
+            } else if ((changed & bit_mask) != 0U) {
+                deos_dtc_set_inactive_for_node(deos_node_id_, entry.dtc_id);
+            }
+        }
     }
 
-    for (const auto &entry : kAlarmMappings) {
-        const uint8_t bit_mask = static_cast<uint8_t>(1U << entry.bit);
-        if ((new_mask & bit_mask) != 0U) {
-            if ((changed & bit_mask) != 0U ||
-                !deos_dtc_is_active_for_node(deos_node_id_, entry.dtc_id)) {
-                deos_dtc_raise_for_node(deos_node_id_, entry.dtc_id, entry.severity);
-            }
-        } else if ((changed & bit_mask) != 0U) {
-            deos_dtc_set_inactive_for_node(deos_node_id_, entry.dtc_id);
-        }
+    if ((new_mask & kCriticalAlarmMask) == 0U) {
+        promoteToStandbyIfInit();
     }
 }

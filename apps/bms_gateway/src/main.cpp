@@ -1,5 +1,7 @@
+#include <errno.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 #include <deos/deos.h>
 #include <deos/deos_can.h>
@@ -32,6 +34,34 @@ constexpr uint32_t kBmsServices =
 
 HardwareWatchdog g_watchdog;
 BmsGateway g_gateway;
+atomic_t g_wdt_ready = ATOMIC_INIT(0);
+
+int gateway_state_validate_cb(deos_state_t current_state,
+                              deos_state_t requested_state,
+                              deos_node_id_t requester,
+                              void *ctx) {
+    ARG_UNUSED(current_state);
+    ARG_UNUSED(requester);
+    ARG_UNUSED(ctx);
+
+    if (requested_state == DEOS_STATE_SAFE || requested_state == DEOS_STATE_FAULT) {
+        return 0;
+    }
+
+    if ((requested_state == DEOS_STATE_STANDBY ||
+         requested_state == DEOS_STATE_READY ||
+         requested_state == DEOS_STATE_ACTIVE) &&
+        atomic_get(&g_wdt_ready) == 0) {
+        LOG_WRN("BMS_GATEWAY rejected transition -> %s: hardware IWDG not started",
+                deos_state_name(requested_state));
+        deos_dtc_raise_for_node(DEOS_NODE_BMS_GATEWAY,
+                                DEOS_DTC_STATE_TRANSITION_REJECTED,
+                                DEOS_DTC_SEVERITY_INFO);
+        return -EACCES;
+    }
+
+    return 0;
+}
 
 } // namespace
 
@@ -83,6 +113,13 @@ int main(void) {
     deos_vehicle_configure_all_endpoint_state_sources();
     deos_vehicle_configure_topology();
 
+    err = deos_state_set_callbacks_for_node(DEOS_NODE_BMS_GATEWAY,
+                                            gateway_state_validate_cb, nullptr, nullptr);
+    if (err != 0) {
+        LOG_ERR("Failed to register state guard for BMS_GATEWAY: %d", err);
+        return err;
+    }
+
     /* 6. Phase 1 gateway init: validate Daly CAN and register DEOS handlers before start */
     const struct device *deos_can_dev = DEVICE_DT_GET(DEOS_CAN_NODE);
     if (!device_is_ready(deos_can_dev)) {
@@ -128,6 +165,7 @@ int main(void) {
                                 DEOS_DTC_SEVERITY_ERROR);
     } else {
         /* 10. Gateway boot complete -> STANDBY + boot heartbeat (BMS_MAIN/AUX promote on first Daly RX) */
+        atomic_set(&g_wdt_ready, 1);
         (void)deos_state_set_for_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
         (void)deos_send_heartbeat_from_node(DEOS_NODE_BMS_GATEWAY, DEOS_STATE_STANDBY);
     }
