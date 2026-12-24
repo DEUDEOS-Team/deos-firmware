@@ -6,6 +6,7 @@ Referans şablonlar:
 - C uç düğüm şablonu: `apps/traction/src/main.c`
 - Modüler C++17 OOP kalıbı: `apps/main_node/src/`
 - Ortak araç güvenlik konfigürasyonu: `apps/common/include/vehicle/safety_config.h`
+- Ortak araç olay/topoloji konfigürasyonu: `apps/common/include/vehicle/topology.h`
 
 ---
 
@@ -27,7 +28,7 @@ apps/<node_name>/
   - `zephyr_include_directories(../../lib/deos_core/include)` (ve `deos_protocol`, `deos_transport_can`)
   - C++17 kullanılıyorsa `-fno-threadsafe-statics`
 - **Asla `printf()` kullanmayın** — yalnızca Zephyr `<zephyr/logging/log.h>` (`LOG_INF`, `LOG_WRN`, `LOG_ERR`) kullanın.
-- Kütüphane header'larını daima sistem yolu ile ekleyin: `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`.
+- Kütüphane header'larını daima sistem yolu ile ekleyin: `<deos/deos.h>`, `<deos/deos_can.h>`, `<deos/deos_state.h>`, `<vehicle/safety_config.h>`, `<vehicle/topology.h>`.
 
 ---
 
@@ -43,14 +44,17 @@ Sırayı bozmak donanım CAN RX filtresi eksikliğine veya boot-time race condit
    Tek satırda ortak güvenlik konfigürasyonundan beslenin — el ile eksik allowlist yazmayın:
    ```c
    #include <vehicle/safety_config.h>
+   #include <vehicle/topology.h>
 
    /* Tek düğümlü kartlarda: */
    deos_vehicle_configure_endpoint_state_sources(DEOS_NODE_STEERING);
+   deos_vehicle_configure_topology();
 
    /* Çoklu hosted düğümlü kartlarda (örn. bms_gateway): */
    deos_vehicle_configure_all_endpoint_state_sources();
+   deos_vehicle_configure_topology();
    ```
-   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar.
+   > **Neden kritik?** `GROUND_CONTROL` (LoRa) veya `DIAG_TOOL` (USB) allowlist'te unutulursa `GLOBAL_BROADCAST SET_STATE(STANDBY)` reddedilir; özellikle düğüm E-STOP sahibiyse kalıcı `SAFE` deadlock'una yol açar. `deos_vehicle_configure_topology()` ise otomatik kenar-tetiklemeli `ERROR`/`CRITICAL` `FAULT_EVENT (0x05)` hedeflerini (`DEOS_VEHICLE_FAULT_EVENT_TARGETS`) core'a yükler.
 6. **Durum callback'leri (`deos_state_set_callbacks`):**
    - `on_change`: `SAFE`, `FAULT`, `STANDBY` veya `CALIBRATING` durumuna geçildiğinde **aktüatör/motor/PWM çıkışını ağ paketinden ÖNCE derhal keser** (fail-safe).
    - `on_validate` (opsiyonel): düğüme özel geçiş ön koşulları (ör. kalibrasyon/donanım hazırlığı).

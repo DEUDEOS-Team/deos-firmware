@@ -127,6 +127,7 @@ export const COMMANDS = {
     0x02: 'GET_FAULTS',
     0x03: 'CLEAR_FAULTS',
     0x04: 'GET_NET_STATS',
+    0x05: 'FAULT_EVENT',
   },
   0x07: {
     0x01: 'IMU_DATA',
@@ -196,9 +197,9 @@ export const RESULT_CODES = {
 export const TRANSPORTS = {
   0x00: 'LOCAL',
   0x01: 'CAN_FD',
-  0x02: 'USB_CDC',
-  0x03: 'ETH_ROS_BRIDGE',
-  0x04: 'UART_LORA',
+  0x02: 'ETH_ROS_BRIDGE',
+  0x03: 'UART_LORA',
+  0x04: 'USB_CDC',
   0xFF: 'END_OF_LIST',
 };
 
@@ -845,8 +846,8 @@ export function decodePayload(msg) {
     }
   }
 
-  // DIAGNOSTIC (0x06) — Fault payload (10 bytes packed)
-  if (service === 0x06 && command === 0x02 && payloadLen >= 10) {
+  // DIAGNOSTIC (0x06) — GET_FAULTS response (0x02) or unsolicited FAULT_EVENT (0x05) (10 bytes packed)
+  if (service === 0x06 && (command === 0x02 || command === 0x05) && payloadLen >= 10) {
     const faultId = dv.getUint16(0, true);
     const severityCode = dv.getUint8(2);
     const stateCode = dv.getUint8(3);

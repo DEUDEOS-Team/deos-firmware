@@ -8,6 +8,7 @@
 #include <deos/deos_storage.h>
 #include <errno.h>
 #include <vehicle/safety_config.h>
+#include <vehicle/topology.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(main_node_app, LOG_LEVEL_INF);
@@ -121,7 +122,14 @@ void MainApp::on_state_changed(deos_state_t old_state,
                                bool from_global_broadcast) {
     /* Apply local safety / exterior lighting effects before any transport operation */
     lighting_controller_.update(new_state, k_uptime_get_32());
-    LOG_INF("System State changed to: %s", deos_state_name(new_state));
+    LOG_INF("System State changed to: %s (requester=%s)",
+            deos_state_name(new_state), deos_node_name(requester));
+
+    /* Record diagnostic escalation fault on MAIN_STM32 when a remote CAN ECU triggers FAULT */
+    if (new_state == DEOS_STATE_FAULT &&
+        TransportManager::routing_policy(requester) == DEOS_TRANSPORT_CAN_FD) {
+        deos_fault_raise(DEOS_FAULT_REMOTE_ECU_FAULT_ESCALATION, DEOS_FAULT_SEVERITY_ERROR);
+    }
 
     /*
      * Defense-in-depth for remote E-STOP owners (e.g. TRACTION): ensure all CAN
@@ -211,8 +219,9 @@ int MainApp::init() {
     /* Hosted IMU (registers DEOS_NODE_IMU before state & E-STOP policies bind all local nodes) */
     imu_sensor_.init();
 
-    /* Centralized state machine authority (SSOT from vehicle/safety_config.h for MAIN + IMU) */
+    /* Centralized state machine authority & vehicle topology (SSOT from apps/common/include/vehicle/) */
     deos_vehicle_configure_all_endpoint_state_sources();
+    deos_vehicle_configure_topology();
     deos_state_set_callbacks(MainApp::state_validate_cb, MainApp::state_change_cb, this);
     estop_coordinator_.configure_policy(node_supervisor_);
     calibration_manager_.init(estop_coordinator_);

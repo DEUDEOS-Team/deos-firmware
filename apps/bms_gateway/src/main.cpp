@@ -6,6 +6,7 @@
 #include <deos/deos_fault.h>
 #include <deos/deos_state.h>
 #include <vehicle/safety_config.h>
+#include <vehicle/topology.h>
 
 #include "bms_gateway.h"
 #include "config.h"
@@ -78,8 +79,9 @@ int main(void) {
     deos_set_node_info_for_node(DEOS_NODE_BMS_AUX, kBoardHwType,
                                 1, 0, 0, 0x424D5341U /* 'BMSA' */, kBmsServices);
 
-    /* 5. Vehicle SSOT SET_STATE / SAFE authority across all 3 local nodes */
+    /* 5. Vehicle SSOT SET_STATE / SAFE authority & fault-event topology */
     deos_vehicle_configure_all_endpoint_state_sources();
+    deos_vehicle_configure_topology();
 
     /* 6. Phase 1 gateway init: validate Daly CAN and register DEOS handlers before start */
     const struct device *deos_can_dev = DEVICE_DT_GET(DEOS_CAN_NODE);
