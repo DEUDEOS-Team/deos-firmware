@@ -153,4 +153,4 @@ Tüm depolar hazır biçimde `origin/refactor/protocol-v2` üzerinde beklemekted
 - **`deos_ros_bridge` (`b9c9263`, 4/4 + UDP PASS):**
   - `deos_ros_bridge.cpp:644` `yaw_rate` → `chassis_yaw_rate` derleme hatası düzeltildi.
   - `HEARTBEAT` handler'ına `header.source == DEOS_NODE_MAIN_STM32` doğrulaması eklendi.
-  - Açılışta ve 3 s sessizlikte otomatik `MAIN_STM32 (HEARTBEAT)`, `TRACTION (STATUS)`, `STEERING (STATUS)` ve `BMS_MAIN (STATUS)` abonelikleri eklendi.
+  - Açılışta ve 3 s sessizlikte otomatik `MAIN_STM32 (HEARTBEAT)`, `TRACTION (STATUS)` ve `STEERING (STATUS)` abonelikleri eklendi (`BMS_MAIN (STATUS)` otomatik aboneliği kaldırıldı; pasif RX handler `header.source == DEOS_NODE_BMS_MAIN` korumasıyla duruyor).
