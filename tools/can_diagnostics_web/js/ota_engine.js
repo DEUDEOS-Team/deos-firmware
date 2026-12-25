@@ -15,7 +15,7 @@ import {
   OTA_STATUS_FLAG_ENABLED,
   OTA_STATUS_FLAG_UPGRADE_PENDING,
   crc16CcittFalse,
-} from './deos_protocol.js?v=3';
+} from './deos_protocol.js?v=4';
 
 export const MCUBOOT_MAGIC = 0x96F3B83D;
 

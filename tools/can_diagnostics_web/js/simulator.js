@@ -14,7 +14,7 @@ import {
   crc16CcittFalse,
   encodeUniversalFrame,
   wrapUartFrame,
-} from './deos_protocol.js?v=3';
+} from './deos_protocol.js?v=4';
 
 export class DeosBusSimulator {
   constructor(onBytes) {

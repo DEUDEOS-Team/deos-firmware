@@ -29,16 +29,16 @@ import {
   serviceName,
   stateName,
   wrapUartFrame,
-} from './deos_protocol.js?v=3';
-import { DeosBusSimulator } from './simulator.js?v=3';
-import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=3';
+} from './deos_protocol.js?v=4';
+import { DeosBusSimulator } from './simulator.js?v=4';
+import { csvToJsonl, parseJsonlLog, serializeJsonl } from './log_io.js?v=4';
 import {
   DeosOtaEngine,
   bytesToHexCompact,
   computeSha256,
   inspectMcubootHeader,
   parseFirmwareFile,
-} from './ota_engine.js?v=3';
+} from './ota_engine.js?v=4';
 
 const MAX_PACKETS = 1500;
 const MAX_VISIBLE_ROWS = 400;
@@ -263,13 +263,8 @@ function handleFramedPacket(frameEvt) {
   nodeEntry.count++;
   nodeEntry.lastSeen = now;
 
-  // Deliver OTA / MODE responses directly to the OTA engine
-  if (otaEngine.handleResponse(msg)) {
-    state.dirty.kpis = true;
-    state.dirty.nodes = true;
-    scheduleRender();
-    return;
-  }
+  // Deliver OTA / MODE responses to the OTA engine (keep logging them in Packet Sniffer)
+  otaEngine.handleResponse(msg);
 
   // Update telemetry & faults from decoded payloads
   const dec = msg.decoded;

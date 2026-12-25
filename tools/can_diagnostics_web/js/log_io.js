@@ -11,13 +11,12 @@ import {
   DEOS_MAX_PAYLOAD_LEN,
   DEOS_PROTOCOL_VERSION,
   NODES,
-  PARAM_COMMANDS,
   PRIORITIES,
   SERVICES,
   bytesToHex,
   encodeUniversalFrame,
   wrapUartFrame,
-} from './deos_protocol.js?v=3';
+} from './deos_protocol.js?v=4';
 
 function invertMap(obj) {
   const out = new Map();
@@ -32,7 +31,6 @@ const NODE_BY_NAME = invertMap(NODES);
 const SERVICE_BY_NAME = invertMap(SERVICES);
 const CLASS_BY_NAME = invertMap(CLASSES);
 const PRIO_BY_NAME = invertMap(PRIORITIES);
-const PARAM_CMD_BY_NAME = invertMap(PARAM_COMMANDS);
 
 function resolveId(val, nameMap, fallback = 0) {
   if (typeof val === 'number' && Number.isFinite(val)) return val & 0xFF;
@@ -56,7 +54,6 @@ function resolveCommandId(serviceId, val) {
   if (/^0x[0-9a-f]+$/i.test(s)) return parseInt(s, 16) & 0xFF;
   if (/^\d+$/.test(s)) return parseInt(s, 10) & 0xFF;
   const upper = s.toUpperCase();
-  if (PARAM_CMD_BY_NAME.has(upper)) return PARAM_CMD_BY_NAME.get(upper);
   const svcCmds = COMMANDS[serviceId];
   if (svcCmds) {
     for (const [k, name] of Object.entries(svcCmds)) {
